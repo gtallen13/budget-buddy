@@ -8,6 +8,9 @@ export interface UserProfile {
   country?: string;
   timezone?: string;
   financialGoals?: string[];
+  isGuest?: boolean;
+  authProvider?: string;
   createdAt: Date;
   updatedAt: Date;
+  
 }

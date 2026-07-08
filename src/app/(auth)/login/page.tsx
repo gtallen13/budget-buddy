@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { loginWithEmail,loginWithGoogle } from "@/lib/firebase/auth";
+import { loginWithEmail,loginWithGoogle, loginAsGuest } from "@/lib/firebase/auth";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -43,6 +43,19 @@ export default function LoginPage() {
   async () => {
     try {
       await loginWithGoogle();
+
+      router.push(
+        "/dashboard"
+      );
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  const handleGuestLogin =
+  async () => {
+    try {
+      await loginAsGuest();
 
       router.push(
         "/dashboard"
@@ -103,6 +116,10 @@ export default function LoginPage() {
             handleGoogleLogin
           } className="w-full rounded border p-3">
             Continue with Google
+        </button>
+
+        <button type="button" onClick={handleGuestLogin} className="w-full rounded border p-3">
+          Continue as Guest
         </button>
       </form>
     </div>

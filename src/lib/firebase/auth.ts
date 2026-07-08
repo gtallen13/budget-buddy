@@ -5,6 +5,7 @@ import {
   signOut,
   GoogleAuthProvider,
   signInWithPopup,
+  signInAnonymously,
 } from "firebase/auth";
 
 import {
@@ -108,6 +109,45 @@ export async function loginWithGoogle() {
       financialGoals: [],
       createdAt:
         serverTimestamp(),
+      updatedAt:
+        serverTimestamp(),
+    });
+  }
+
+  return user;
+}
+
+export async function loginAsGuest() {
+  const credential =
+    await signInAnonymously(auth);
+
+  const user = credential.user;
+
+  const userRef = doc(
+    db,
+    "users",
+    user.uid
+  );
+
+  const snapshot =
+    await getDoc(userRef);
+
+  if (!snapshot.exists()) {
+    await setDoc(userRef, {
+      id: user.uid,
+      email: "",
+      displayName: "Guest User",
+
+      baseCurrency: "HNL",
+
+      isGuest: true,
+      authProvider: "guest",
+
+      financialGoals: [],
+
+      createdAt:
+        serverTimestamp(),
+
       updatedAt:
         serverTimestamp(),
     });
