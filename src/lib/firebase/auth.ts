@@ -12,6 +12,7 @@ import {
   doc,
   getDoc,
   setDoc,
+  updateDoc,
   serverTimestamp,
 } from "firebase/firestore";
 
@@ -154,4 +155,21 @@ export async function loginAsGuest() {
   }
 
   return user;
+}
+
+export async function updateUserProfile(
+  uid: string,
+  data: {
+    displayName?: string;
+    baseCurrency?: "HNL" | "USD";
+    timezone?: string;
+    financialGoals?: string[];
+  }
+) {
+  const userRef = doc(db, "users", uid);
+
+  await updateDoc(userRef, {
+    ...data,
+    updatedAt: serverTimestamp(),
+  });
 }

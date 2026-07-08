@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Sora, Geist } from "next/font/google";
 import "./globals.css";
-import { cn } from "@/lib/utils";
 import AuthProvider from "@/components/providers/auth-provider";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
