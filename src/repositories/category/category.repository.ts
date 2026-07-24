@@ -3,7 +3,6 @@ import {
   collection,
   doc,
   getDocs,
-  orderBy,
   query,
   serverTimestamp,
   updateDoc,
@@ -14,13 +13,27 @@ import { db } from "@/lib/firebase/client";
 import { Category } from "@/types/category";
 
 const COLLECTION_NAME = "categories";
-
+export type CategoryStatus = "active" | "archived" | "all";
 export class CategoryRepository {
-  static async getCategories(userId: string): Promise<Category[]> {
+  
+  static async getCategories(
+    userId: string,
+    showArchived = false
+  ): Promise<Category[]> {
+
+    const constraints = [
+      where("userId", "==", userId),
+    ];
+
+    if (!showArchived) {
+      constraints.push(
+        where("archived", "==", false)
+      );
+    }
+
     const q = query(
       collection(db, COLLECTION_NAME),
-      where("userId", "==", userId),
-      orderBy("name")
+      ...constraints
     );
 
     const snapshot = await getDocs(q);

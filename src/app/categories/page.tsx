@@ -10,6 +10,9 @@ import { Category } from "@/types/category";
 import { useState } from "react";
 import {Button} from "@/components/ui/button"; 
 import { Plus } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+
 export default function CategoriesPage() {
   const { user } = useAuthStore();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -19,9 +22,24 @@ export default function CategoriesPage() {
     categories,
     loading,
     error,
+
+    showArchived,
+    setShowArchived,
+
+
     createCategory,
-    updateCategory
+    updateCategory,
+    archiveCategory,
+    restoreCategory,
   } = useCategories(user?.uid);
+
+  const activeCategories = categories.filter(
+    category => !category.archived
+  );
+
+  const archivedCategories = categories.filter(
+      category => category.archived
+  );
 
   return (
     <ProtectedRoute>
@@ -38,6 +56,18 @@ export default function CategoriesPage() {
               <Plus className="mr-2 h-4 w-4" />
               Add Category
             </Button>
+
+            <div className="mb-6 flex items-center gap-3">
+              <Switch
+                  id="showArchived"
+                  checked={showArchived}
+                  onCheckedChange={setShowArchived}
+              />
+              <Label htmlFor="showArchived">
+                  Show Archived Categories
+              </Label>
+          </div>
+              
 
             <CategoryDialog
               open={dialogOpen}
@@ -104,7 +134,7 @@ export default function CategoriesPage() {
           )}
 
           <div className="space-y-3">
-            {categories.map((category) => (
+            {activeCategories.map((category) => (
               <CategoryCard
                 key={category.id}
                 category={category}
@@ -112,8 +142,39 @@ export default function CategoriesPage() {
                   setSelectedCategory(category);
                   setDialogOpen(true);
                 }}
+                onArchive={async (category) => {
+                  await archiveCategory(category.id);
+                }}
               />
             ))}
+
+            {showArchived && archivedCategories.length > 0 && (
+              <>
+                  <div className="my-6 border-t pt-6">
+                      <h2 className="text-lg font-semibold">
+                          Archived Categories
+                      </h2>
+                  </div>
+
+                  <div className="space-y-3">
+
+                      {archivedCategories.map((category) => (
+                          <CategoryCard
+                            key={category.id}
+                            category={category}
+                            onEdit={(category) => {
+                              setSelectedCategory(category);
+                              setDialogOpen(true);
+                            }}
+                            onRestore={async (category) => {
+                              await restoreCategory(category.id);
+                            }}
+                          />
+                      ))}
+
+                  </div>
+              </>
+            )}
           </div>
 
         </div>

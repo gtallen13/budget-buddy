@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { CategoryRepository } from "@/repositories/category/category.repository";
+import { CategoryRepository,CategoryStatus } from "@/repositories/category/category.repository";
 import { Category } from "@/types/category";
-
 type CreateCategoryInput = {
   userId: string;
   name: string;
@@ -18,28 +17,30 @@ export function useCategories(userId?: string) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+
 
   const loadCategories = useCallback(async () => {
-    if (!userId) {
-      setCategories([]);
-      setLoading(false);
-      return;
-    }
+  if (!userId) {
+    setCategories([]);
+    setLoading(false);
+    return;
+  }
 
-    try {
-      setLoading(true);
+  setLoading(true);
 
-      const data = await CategoryRepository.getCategories(userId);
+  try {
+    const data = await CategoryRepository.getCategories( userId, showArchived)
 
-      setCategories(data);
-      setError(null);
-    } catch (err) {
-      console.error(err);
-      setError("Failed to load categories.");
-    } finally {
-      setLoading(false);
-    }
-  }, [userId]);
+    setCategories(data);
+    setError(null);
+  } catch (err) {
+    console.error(err);
+    setError("Failed to load categories.");
+  } finally {
+    setLoading(false);
+  }
+}, [userId, showArchived]);
 
   useEffect(() => {
     loadCategories();
@@ -74,6 +75,9 @@ export function useCategories(userId?: string) {
     categories,
     loading,
     error,
+
+    showArchived,
+    setShowArchived,
 
     createCategory,
     updateCategory,
