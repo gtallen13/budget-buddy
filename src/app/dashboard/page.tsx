@@ -4,6 +4,7 @@ import ProtectedRoute from "@/components/auth/protected-route";
 import { useAuthStore } from "@/stores/auth-store";
 import { logout } from "@/lib/firebase/auth";
 import AppLayout from "@/components/layout/app-layout";
+import Link from "next/link"; 
 
 export default function DashboardPage() {
   const { profile, user } = useAuthStore();
@@ -25,7 +26,9 @@ export default function DashboardPage() {
           <p className="mb-6 text-muted-foreground">
             Welcome back {profile?.displayName}
           </p>
-
+          <Link href="/categories" className="inline-flex rounded-md bg-primary px-4 py-2 text-primary-foreground">
+            Open Categories
+          </Link>
           {/* Guest Account Banner */}
           {profile?.isGuest && (
             <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4">
