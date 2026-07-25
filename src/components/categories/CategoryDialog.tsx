@@ -11,6 +11,7 @@ import {
 
 import { CategoryForm } from "./CategoryForm";
 import { CategoryFormValues } from "@/lib/validations/category";
+import { CategoryRepository } from "@/repositories/category/category.repository";
 
 interface CategoryDialogProps {
   open: boolean;
@@ -36,7 +37,11 @@ export function CategoryDialog({
   defaultValues,
   onSubmit,
 }: CategoryDialogProps) {
+
+  
+  
   async function handleSubmit(values: CategoryFormValues) {
+
     await onSubmit(values);
     onOpenChange(false);
   }

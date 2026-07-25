@@ -18,6 +18,8 @@ import {
   CategoryFormValues,
 } from "@/lib/validations/category";
 
+import { CategoryRepository } from "@/repositories/category/category.repository";
+
 interface CategoryFormProps {
   loading?: boolean;
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, Sora, Geist } from "next/font/google";
 import "./globals.css";
 import AuthProvider from "@/components/providers/auth-provider";
+import { Toaster } from "sonner"
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
@@ -25,6 +26,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
+      <Toaster richColors position="top-right" />
       <body>
         <AuthProvider>
           {children}

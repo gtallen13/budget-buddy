@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDocs,
+  getDoc,
   query,
   serverTimestamp,
   updateDoc,
@@ -47,6 +48,15 @@ export class CategoryRepository {
   static async createCategory(
     category: Omit<Category, "id" | "createdAt" | "updatedAt">
   ) {
+
+    const exists = await this.categoryNameExists(
+      category.userId,
+      category.name
+    );
+
+    if (exists) {
+      throw new Error("A category with this name already exists.");
+    }
     return addDoc(collection(db, COLLECTION_NAME), {
       ...category,
       createdAt: serverTimestamp(),
@@ -56,12 +66,32 @@ export class CategoryRepository {
 
   static async updateCategory(
     id: string,
-    data: Partial<Category>
+    updates: Partial<Category>
   ) {
-    const reference = doc(db, COLLECTION_NAME, id);
+    const docRef = doc(db, COLLECTION_NAME, id);
 
-    await updateDoc(reference, {
-      ...data,
+    const snapshot = await getDoc(docRef);
+
+    if (!snapshot.exists()) {
+      throw new Error("Category not found.");
+    }
+
+    const current = snapshot.data() as Category;
+
+    if (updates.name) {
+      const exists = await this.categoryNameExists(
+        current.userId,
+        updates.name.trim(),
+        id
+      );
+
+      if (exists) {
+        throw new Error("A category with this name already exists.");
+      }
+    }
+
+    await updateDoc(docRef, {
+      ...updates,
       updatedAt: serverTimestamp(),
     });
   }
@@ -84,5 +114,22 @@ export class CategoryRepository {
       archivedAt: null,
       updatedAt: serverTimestamp(),
     });
+  }
+
+  static async categoryNameExists(
+  userId: string,
+  name: string,
+  excludeId?: string
+  ): Promise<boolean> {
+    const q = query(
+      collection(db, COLLECTION_NAME),
+      where("userId", "==", userId),
+      where("archived", "==", false),
+      where("name", "==", name.trim())
+    );
+
+    const snapshot = await getDocs(q);
+
+    return snapshot.docs.some((doc) => doc.id !== excludeId);
   }
 }

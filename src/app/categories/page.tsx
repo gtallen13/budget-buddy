@@ -12,7 +12,7 @@ import {Button} from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-
+import { toast } from "sonner";
 export default function CategoriesPage() {
   const { user } = useAuthStore();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -89,24 +89,36 @@ export default function CategoriesPage() {
                   : undefined
               }
               onSubmit={async (values) => {
-                if (!user) return;
+                try {
+                  if (!user) return;
 
-                if (selectedCategory) {
-                  await updateCategory(selectedCategory.id, {
-                    name: values.name,
-                    icon: values.icon,
-                    color: values.color,
-                  });
-                } else {
-                  await createCategory({
-                    userId: user.uid,
-                    name: values.name,
-                    icon: values.icon,
-                    color: values.color,
-                    archived: false,
-                  });
+                  if (selectedCategory) {
+                    await updateCategory(selectedCategory.id, {
+                      name: values.name.trim(),
+                      icon: values.icon,
+                      color: values.color,
+                    });
+                    toast.success("Category updated.");
+                  } else {
+                    await createCategory({
+                      userId: user.uid,
+                      name: values.name.trim(),
+                      icon: values.icon,
+                      color: values.color,
+                      archived: false,
+                    });
+                    toast.success("Category created.");
+                  }
+
+                  setSelectedCategory(null);
+
+                } catch (error) {
+                  toast.error(
+                    error instanceof Error
+                      ? error.message
+                      : "Something went wrong."
+                  );
                 }
-                setSelectedCategory(null);
               }}
             />
           </div>
@@ -134,45 +146,63 @@ export default function CategoriesPage() {
           )}
 
           <div className="space-y-3">
-            {activeCategories.map((category) => (
-              <CategoryCard
-                key={category.id}
-                category={category}
-                onEdit={(category) => {
-                  setSelectedCategory(category);
-                  setDialogOpen(true);
-                }}
-                onArchive={async (category) => {
-                  await archiveCategory(category.id);
-                }}
-              />
-            ))}
+            {activeCategories.length === 0 ? (
+              <div className="rounded-lg border border-dashed p-10 text-center">
+                <h3 className="text-lg font-semibold">
+                  No categories yet
+                </h3>
 
-            {showArchived && archivedCategories.length > 0 && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Create your first category to organize your budget.
+                </p>
+              </div>
+            ) : (
+              activeCategories.map((category) => (
+                <CategoryCard
+                  key={category.id}
+                  category={category}
+                  onEdit={(category) => {
+                    setSelectedCategory(category);
+                    setDialogOpen(true);
+                  }}
+                  onArchive={async (category) => {
+                    await archiveCategory(category.id);
+                  }}
+                />
+              ))
+            )}
+
+            {showArchived && (
               <>
-                  <div className="my-6 border-t pt-6">
-                      <h2 className="text-lg font-semibold">
-                          Archived Categories
-                      </h2>
-                  </div>
+                <div className="my-6 border-t pt-6">
+                  <h2 className="text-lg font-semibold">
+                    Archived Categories
+                  </h2>
+                </div>
 
+                {archivedCategories.length === 0 ? (
+                  <div className="rounded-lg border border-dashed p-8 text-center">
+                    <p className="text-sm text-muted-foreground">
+                      No archived categories.
+                    </p>
+                  </div>
+                ) : (
                   <div className="space-y-3">
-
-                      {archivedCategories.map((category) => (
-                          <CategoryCard
-                            key={category.id}
-                            category={category}
-                            onEdit={(category) => {
-                              setSelectedCategory(category);
-                              setDialogOpen(true);
-                            }}
-                            onRestore={async (category) => {
-                              await restoreCategory(category.id);
-                            }}
-                          />
-                      ))}
-
+                    {archivedCategories.map((category) => (
+                      <CategoryCard
+                        key={category.id}
+                        category={category}
+                        onEdit={(category) => {
+                          setSelectedCategory(category);
+                          setDialogOpen(true);
+                        }}
+                        onRestore={async (category) => {
+                          await restoreCategory(category.id);
+                        }}
+                      />
+                    ))}
                   </div>
+                )}
               </>
             )}
           </div>
