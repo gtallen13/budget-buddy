@@ -145,9 +145,9 @@ const en = {
   "tut.step1Title": "Your Home Screen",
   "tut.step1Body":
     "Here you always see 3 simple things: how much money came in, how much you spent, and how much you have left for the month.",
-  "tut.step2Title": "Add Money In or Out",
+  "tut.step2Title": "Start with Income First",
   "tut.step2Body":
-    "Tap this purple + button anytime you buy something or get paid. You can use Lempiras or Dollars, and even use the built-in calculator.",
+    "Always begin your month by adding your income with this purple + button (or in Recurring Income), then log every purchase as you go. Lempiras and Dollars both work!",
   "tut.step3Title": "Plan Your Monthly Budget",
   "tut.step3Body":
     "Here you decide how much money goes to Food, Utilities, Loans, and Savings. Tap Edit Budget to change amounts or New Month Budget to start a new month.",
@@ -166,9 +166,9 @@ const en = {
   "tut.step6Title": "Add Your Own Categories & Cards",
   "tut.step6Body":
     "Want a category like Pets or School? Tap Categories. Want to add your own bank cards or cash? Tap Payment Methods right here in Profile.",
-  "tut.step7Title": "Set Up Monthly Bills & You're Ready!",
+  "tut.step7Title": "Update Monthly Income & Bills Anytime!",
   "tut.step7Body":
-    "Tap Recurring Expenses for monthly bills like light, water, or internet, and Recurring Income for your salary. You can open this tour anytime from the ? button at the top!",
+    "Tap Recurring Income to adjust your salary or extra income, and Recurring Expenses for fixed bills like rent, electricity, or internet. Open this tour anytime from the ? button at the top!",
   "tut.finishTour": "Finish & Go Home",
   "tut.exitTour": "Exit tour",
 
@@ -762,6 +762,63 @@ const en = {
   "ri.sourceLabel": "Source Name",
   "ri.sourcePlaceholder": "Salary, Freelance Retainer…",
   "ri.addSourceBtn": "Add Income Source",
+  "ri.expectedTotal": "Expected Monthly Income",
+  "ri.summaryActivePaused": "{active} active · {paused} paused · {logged} logged in {month}",
+  "ri.logForMonth": "Log for {month}",
+  "ri.loggedForMonth": "Logged",
+  "btip.logIncomeNow": "Log this income source into the currently selected month",
+
+  // Home Income-First Prompt
+  "dash.incomePromptBadge": "Step 1",
+  "dash.incomePromptTitle": "Start by adding your income",
+  "dash.incomePromptDesc":
+    "Every great budget begins with what comes in. Add your income for this month or set up your recurring salary and fixed bills.",
+  "dash.incomePromptAddNow": "Add Income Now",
+  "dash.incomePromptRecInc": "Recurring Income",
+  "dash.incomePromptRecExp": "Recurring Expenses",
+
+  // Unified 3-Step Income-First Setup Wizard
+  "setup.stepCounter": "Step {current} of {total}",
+  "setup.skip": "Skip setup",
+  "setup.step1Title": "First, add your recurring income",
+  "setup.step1Subtitle":
+    "Zero-based budgeting starts with knowing what comes in each month. Enter the real amounts you expect.",
+  "setup.nameLabel": "Your Name",
+  "setup.namePlaceholder": "Alex",
+  "setup.baseCurrency": "Base Currency",
+  "setup.presetsLabel": "Quick add common income sources",
+  "setup.sourceNamePlaceholder": "e.g. Salary, Freelance",
+  "setup.addIncomeRow": "Add another income source",
+  "setup.totalMonthlyIncome": "Total monthly recurring income",
+  "setup.irregularHint":
+    "Irregular or variable income? Leave this blank and log income anytime with the + button.",
+  "setup.nextExpenses": "Next: Recurring Expenses",
+  "setup.step2Title": "Now add your recurring monthly bills",
+  "setup.step2Subtitle":
+    "Pick common bills or add your own, and enter your real monthly amounts so every month starts ready.",
+  "setup.billPresetsLabel": "Quick add common monthly bills",
+  "setup.billNamePlaceholder": "e.g. Rent, Gym",
+  "setup.addBillRow": "Add custom bill",
+  "setup.billNeedsAmount": "Enter an amount > 0 to include",
+  "setup.dueDayShort": "Due day",
+  "setup.summaryIncome": "Recurring Income",
+  "setup.summaryBills": "Recurring Bills",
+  "setup.summaryLeft": "Left to Budget",
+  "setup.overIncomeWarning":
+    "Your recurring bills are higher than your recurring income. Double-check amounts or adjust later.",
+  "setup.nextReview": "Next: Review Plan",
+  "setup.step3Title": "Review your starting plan",
+  "setup.step3Subtitle":
+    "You can update these anytime in Profile → Recurring Income & Recurring Expenses.",
+  "setup.incomeSection": "Recurring Income ({count})",
+  "setup.billsSection": "Recurring Expenses ({count})",
+  "setup.noneAdded": "None added yet — you can add these anytime.",
+  "setup.flexibleLeft": "Left for flexible categories (Food, Savings, Fun, Debt)",
+  "setup.applyLabel": "Apply to {month}'s budget now",
+  "setup.applyHint":
+    "Logs your recurring income, schedules your fixed bills to confirm, and activates this month's budget.",
+  "setup.finishCta": "Finish & Open My Budget",
+  "setup.removeRow": "Remove row",
 
   // Achievements
   "ach.title": "Achievements",
@@ -924,9 +981,9 @@ const es: Record<TranslationKey, string> = {
   "tut.step1Title": "Tu pantalla de inicio",
   "tut.step1Body":
     "Aquí siempre ves 3 cosas fáciles: cuánto dinero entró, cuánto gastaste y cuánto te queda del mes.",
-  "tut.step2Title": "Anota dinero que entra o sale",
+  "tut.step2Title": "Empieza primero con tus ingresos",
   "tut.step2Body":
-    "Toca este botón morado + cada vez que compres algo o te paguen. Puedes usar Lempiras o Dólares, e incluso usar la calculadora integrada.",
+    "Inicia siempre tu mes registrando tus ingresos con este botón morado + (o en Ingresos recurrentes) y luego anota tus gastos. ¡Acepta Lempiras y Dólares!",
   "tut.step3Title": "Planea tu presupuesto del mes",
   "tut.step3Body":
     "Aquí decides cuánto dinero va para Comida, Servicios, Préstamos y Ahorro. Toca Editar para ajustar montos o Nuevo mes para empezar otro mes.",
@@ -945,9 +1002,9 @@ const es: Record<TranslationKey, string> = {
   "tut.step6Title": "Agrega tus categorías y tarjetas",
   "tut.step6Body":
     "¿Quieres una categoría como Mascotas o Escuela? Toca Categorías. ¿Quieres agregar tus tarjetas o efectivo? Toca Métodos de pago aquí en tu Perfil.",
-  "tut.step7Title": "Configura pagos fijos y ¡listo!",
+  "tut.step7Title": "¡Actualiza ingresos y pagos fijos cuando quieras!",
   "tut.step7Body":
-    "Toca Gastos recurrentes para pagos fijos como luz, agua o internet, e Ingresos recurrentes para tu salario. ¡Puedes abrir esta guía cuando quieras en el botón ? arriba!",
+    "Toca Ingresos recurrentes para ajustar tu salario o ingresos extra, y Gastos recurrentes para pagos fijos como alquiler, luz o internet. ¡Abre esta guía cuando quieras en el botón ? arriba!",
   "tut.finishTour": "Terminar e ir al inicio",
   "tut.exitTour": "Salir",
 
@@ -1543,6 +1600,63 @@ const es: Record<TranslationKey, string> = {
   "ri.sourceLabel": "Fuente",
   "ri.sourcePlaceholder": "Salario, Igualas, Freelance…",
   "ri.addSourceBtn": "Agregar fuente de ingreso",
+  "ri.expectedTotal": "Ingresos mensuales esperados",
+  "ri.summaryActivePaused": "{active} activos · {paused} en pausa · {logged} registrados en {month}",
+  "ri.logForMonth": "Registrar en {month}",
+  "ri.loggedForMonth": "Registrado",
+  "btip.logIncomeNow": "Registrar esta fuente de ingreso en el mes seleccionado",
+
+  // Home Income-First Prompt
+  "dash.incomePromptBadge": "Paso 1",
+  "dash.incomePromptTitle": "Empieza agregando tus ingresos",
+  "dash.incomePromptDesc":
+    "Todo buen presupuesto inicia con lo que entra cada mes. Agrega tus ingresos ahora o configura tu salario y pagos fijos.",
+  "dash.incomePromptAddNow": "Agregar ingreso ahora",
+  "dash.incomePromptRecInc": "Ingresos recurrentes",
+  "dash.incomePromptRecExp": "Gastos recurrentes",
+
+  // Unified 3-Step Income-First Setup Wizard
+  "setup.stepCounter": "Paso {current} de {total}",
+  "setup.skip": "Omitir",
+  "setup.step1Title": "Primero, agrega tus ingresos recurrentes",
+  "setup.step1Subtitle":
+    "El presupuesto base cero empieza sabiendo cuánto dinero entra cada mes. Escribe los montos reales que esperas recibir.",
+  "setup.nameLabel": "Tu nombre",
+  "setup.namePlaceholder": "Alex",
+  "setup.baseCurrency": "Moneda principal",
+  "setup.presetsLabel": "Agregar rápido fuentes comunes de ingreso",
+  "setup.sourceNamePlaceholder": "ej. Salario, Freelance",
+  "setup.addIncomeRow": "Agregar otra fuente de ingreso",
+  "setup.totalMonthlyIncome": "Total de ingresos mensuales recurrentes",
+  "setup.irregularHint":
+    "¿Ingresos variables o irregulares? Déjalo en blanco y regístralos cuando quieras con el botón +.",
+  "setup.nextExpenses": "Siguiente: Gastos recurrentes",
+  "setup.step2Title": "Ahora agrega tus gastos fijos del mes",
+  "setup.step2Subtitle":
+    "Elige pagos comunes o agrega los tuyos, y escribe tus montos reales para que cada mes arranque listo.",
+  "setup.billPresetsLabel": "Agregar rápido gastos mensuales comunes",
+  "setup.billNamePlaceholder": "ej. Alquiler, Gimnasio",
+  "setup.addBillRow": "Agregar gasto fijo personalizado",
+  "setup.billNeedsAmount": "Ingresa un monto > 0 para incluirlo",
+  "setup.dueDayShort": "Día de pago",
+  "setup.summaryIncome": "Ingresos fijos",
+  "setup.summaryBills": "Gastos fijos",
+  "setup.summaryLeft": "Libre para presupuestar",
+  "setup.overIncomeWarning":
+    "Tus gastos fijos superan tus ingresos recurrentes. Revisa los montos o ajústalos luego.",
+  "setup.nextReview": "Siguiente: Revisar plan",
+  "setup.step3Title": "Revisa tu plan inicial",
+  "setup.step3Subtitle":
+    "Puedes editar esto cuando quieras en Perfil → Ingresos recurrentes y Gastos recurrentes.",
+  "setup.incomeSection": "Ingresos recurrentes ({count})",
+  "setup.billsSection": "Gastos recurrentes ({count})",
+  "setup.noneAdded": "Ninguno agregado aún — puedes añadirlos cuando quieras.",
+  "setup.flexibleLeft": "Disponible para categorías flexibles (Comida, Ahorro, Ocio, Deudas)",
+  "setup.applyLabel": "Aplicar al presupuesto de {month} ahora",
+  "setup.applyHint":
+    "Registra tus ingresos recurrentes, programa tus gastos fijos por confirmar y activa el presupuesto de este mes.",
+  "setup.finishCta": "Terminar y abrir mi presupuesto",
+  "setup.removeRow": "Quitar fila",
 
   // Achievements
   "ach.title": "Logros",
@@ -1619,6 +1733,19 @@ const RECURRING_ES: Record<string, string> = {
 export function translateRecurringPresetName(name: string, lang: Language): string {
   if (lang !== "es") return name;
   return RECURRING_ES[name.trim().toLowerCase()] ?? name;
+}
+
+const INCOME_PRESET_ES: Record<string, string> = {
+  salary: "Salario",
+  "biweekly pay": "Quincena",
+  freelance: "Freelance",
+  business: "Negocio",
+  remittances: "Remesas",
+};
+
+export function translateIncomePresetName(name: string, lang: Language): string {
+  if (lang !== "es") return name;
+  return INCOME_PRESET_ES[name.trim().toLowerCase()] ?? name;
 }
 
 export function translateBudgetStatus(status: BudgetStatus, lang: Language): string {

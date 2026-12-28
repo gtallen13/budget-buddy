@@ -20,6 +20,7 @@ import {
   translatePaymentMethodName,
   translateBudgetStatus,
   translateHealthLevel,
+  translateIncomePresetName,
 } from "../src/lib/i18n/translations";
 import {
   calculateAdherenceScore,
@@ -43,7 +44,11 @@ import {
   rekeyWorkspaceUserId,
   stripUndefined,
 } from "../src/lib/storage/firebaseRepository";
-import { createDemoWorkspace } from "../src/lib/engines/seedData";
+import {
+  applyInitialSetupToWorkspace,
+  createDemoWorkspace,
+  createFreshGuestWorkspace,
+} from "../src/lib/engines/seedData";
 import {
   computeMonthlyInterest,
   hasNegativeAmortization,
@@ -710,6 +715,103 @@ test("Debt achievements, alerts, and rekeyWorkspaceUserId work seamlessly", () =
   };
   const rekeyedOrphan = rekeyWorkspaceUserId(wsWithOrphan, "fb_uid_777");
   assert.equal(rekeyedOrphan.transactions[0].budgetId, "2025-11-fb_uid_777");
+});
+
+test("Income-first setup wizard saves templates, applies current month cleanly, and translates income presets", () => {
+  assert.equal(translateIncomePresetName("Salary", "es"), "Salario");
+  assert.equal(translateIncomePresetName("Biweekly Pay", "es"), "Quincena");
+  assert.equal(translateIncomePresetName("Custom Gig", "es"), "Custom Gig");
+
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const fresh = createFreshGuestWorkspace({
+    displayName: "Guest",
+    baseCurrency: "HNL",
+    onboardingCompleted: false,
+  });
+  assert.equal(fresh.user.onboardingCompleted, false);
+
+  // applyToCurrentMonth = true (mixed HNL/USD)
+  const applied = applyInitialSetupToWorkspace({
+    ws: fresh,
+    displayName: "Gabriel",
+    baseCurrency: "HNL",
+    recurringIncomeItems: [
+      { sourceName: "Salary", expectedAmount: 35000, currency: "HNL" },
+      { sourceName: "Freelance", expectedAmount: 200, currency: "USD" },
+    ],
+    recurringExpenseItems: [
+      { name: "Rent", expectedAmount: 8500, currency: "HNL", categoryName: "Housing", dueDay: 1 },
+      { name: "Internet", expectedAmount: 890, currency: "HNL", categoryName: "Utilities", dueDay: 15 },
+      { name: "Streaming", expectedAmount: 10, currency: "USD", categoryName: "Entertainment", dueDay: 22 },
+      // Zero-amount row should be filtered out
+      { name: "Empty Bill", expectedAmount: 0, currency: "HNL", categoryName: "Other", dueDay: 20 },
+    ],
+    applyToCurrentMonth: true,
+    year,
+    month,
+  });
+
+  assert.equal(applied.user.onboardingCompleted, true);
+  assert.equal(applied.user.displayName, "Gabriel");
+  assert.equal(applied.recurringIncome.length, 2);
+  assert.equal(applied.recurringExpenses.length, 3);
+
+  const budgetApplied = applied.budgets.find((b) => b.year === year && b.month === month)!;
+  assert.equal(budgetApplied.status, "active");
+  assert.ok(budgetApplied.activatedAt);
+
+  const expectedIncome = 35000 + convertCurrency(200, "USD", "HNL", DEFAULT_USD_TO_HNL);
+  assert.equal(budgetApplied.totalIncome, expectedIncome);
+
+  const incomeTxs = applied.transactions.filter((tx) => tx.type === "income");
+  const expenseTxs = applied.transactions.filter((tx) => tx.type === "expense");
+  assert.equal(incomeTxs.length, 2);
+  assert.ok(incomeTxs.every((tx) => tx.recurringConfirmed === true));
+  assert.equal(expenseTxs.length, 3);
+  assert.ok(expenseTxs.every((tx) => tx.recurringConfirmed === false));
+
+  const housingCat = applied.categories.find((c) => c.name === "Housing")!;
+  const utilitiesCat = applied.categories.find((c) => c.name === "Utilities")!;
+  const entCat = applied.categories.find((c) => c.name === "Entertainment")!;
+  assert.equal(
+    budgetApplied.allocations.find((a) => a.categoryId === housingCat.id)?.currentAmount,
+    8500
+  );
+  assert.equal(
+    budgetApplied.allocations.find((a) => a.categoryId === utilitiesCat.id)?.currentAmount,
+    890
+  );
+  assert.equal(
+    budgetApplied.allocations.find((a) => a.categoryId === entCat.id)?.currentAmount,
+    convertCurrency(10, "USD", "HNL", DEFAULT_USD_TO_HNL)
+  );
+
+  // applyToCurrentMonth = false
+  const templatesOnly = applyInitialSetupToWorkspace({
+    ws: fresh,
+    displayName: "Ana",
+    baseCurrency: "USD",
+    recurringIncomeItems: [
+      { sourceName: "Salary", expectedAmount: 2500, currency: "USD" },
+    ],
+    recurringExpenseItems: [
+      { name: "Rent", expectedAmount: 900, currency: "USD", categoryName: "Housing", dueDay: 1 },
+    ],
+    applyToCurrentMonth: false,
+    year,
+    month,
+  });
+
+  assert.equal(templatesOnly.user.onboardingCompleted, true);
+  assert.equal(templatesOnly.user.displayName, "Ana");
+  assert.equal(templatesOnly.user.baseCurrency, "USD");
+  assert.equal(templatesOnly.recurringIncome.length, 1);
+  assert.equal(templatesOnly.recurringExpenses.length, 1);
+  assert.equal(templatesOnly.transactions.length, 0);
+  const budgetTemplatesOnly = templatesOnly.budgets.find((b) => b.year === year && b.month === month)!;
+  assert.equal(budgetTemplatesOnly.status, "draft");
 });
 
 console.log("\nAll Budget Buddy V1 engine checks passed!");

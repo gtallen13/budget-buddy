@@ -2,11 +2,17 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Edit3, Plus, Power, Trash2 } from "lucide-react";
+import { ArrowLeft, CalendarPlus, CheckCircle2, Edit3, Plus, Power, Trash2 } from "lucide-react";
 import type { Currency, RecurringIncome } from "@/types/models";
 import { useBudgetStore } from "@/store/useBudgetStore";
 import { useTranslation } from "@/lib/i18n/useTranslation";
-import { formatCurrency } from "@/lib/engines/currency";
+import {
+  convertCurrency,
+  formatCurrency,
+  formatMonthLabel,
+  getExchangeRateForMonth,
+} from "@/lib/engines/currency";
+import { round2 } from "@/lib/utils";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -19,11 +25,14 @@ import { Tooltip } from "@/components/ui/Tooltip";
 
 export default function RecurringIncomePage() {
   const workspace = useBudgetStore((s) => s.workspace);
+  const activeYear = useBudgetStore((s) => s.activeYear);
+  const activeMonth = useBudgetStore((s) => s.activeMonth);
   const addRecurringIncome = useBudgetStore((s) => s.addRecurringIncome);
   const updateRecurringIncome = useBudgetStore((s) => s.updateRecurringIncome);
   const deleteRecurringIncome = useBudgetStore((s) => s.deleteRecurringIncome);
   const toggleRecurringIncome = useBudgetStore((s) => s.toggleRecurringIncome);
-  const { t } = useTranslation();
+  const logRecurringIncomeForMonth = useBudgetStore((s) => s.logRecurringIncomeForMonth);
+  const { language, t } = useTranslation();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringIncome | null>(null);
@@ -33,11 +42,37 @@ export default function RecurringIncomePage() {
 
   if (!workspace) return null;
 
+  const baseCurrency = workspace.user.baseCurrency;
+  const activeRate = getExchangeRateForMonth(
+    workspace.monthlyExchangeRates,
+    activeYear,
+    activeMonth
+  );
+  const monthPrefix = `${activeYear}-${String(activeMonth).padStart(2, "0")}`;
+  const monthLabel = formatMonthLabel(activeYear, activeMonth, language);
+
+  const loggedIdsThisMonth = new Set(
+    workspace.transactions
+      .filter((tx) => tx.type === "income" && Boolean(tx.recurringIncomeId) && tx.date.startsWith(monthPrefix))
+      .map((tx) => tx.recurringIncomeId)
+      .filter(Boolean)
+  );
+  const activeCount = workspace.recurringIncome.filter((r) => r.active).length;
+  const pausedCount = workspace.recurringIncome.length - activeCount;
+  const expectedMonthlyTotal = round2(
+    workspace.recurringIncome
+      .filter((r) => r.active)
+      .reduce(
+        (sum, r) => sum + convertCurrency(r.expectedAmount, r.currency, baseCurrency, activeRate),
+        0
+      )
+  );
+
   const openCreate = () => {
     setEditing(null);
     setSourceName("");
     setAmount("");
-    setCurrency(workspace.user.baseCurrency);
+    setCurrency(baseCurrency);
     setModalOpen(true);
   };
 
@@ -96,6 +131,27 @@ export default function RecurringIncomePage() {
         </Button>
       </div>
 
+      {workspace.recurringIncome.length > 0 && (
+        <Card className="border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+              {t("ri.expectedTotal")}
+            </p>
+            <p className="font-display text-2xl font-bold text-[#10B981] tabular-nums mt-0.5">
+              {formatCurrency(expectedMonthlyTotal, baseCurrency)}
+            </p>
+            <p className="text-[11px] text-[var(--muted)] mt-0.5">
+              {t("ri.summaryActivePaused", {
+                active: activeCount,
+                paused: pausedCount,
+                logged: loggedIdsThisMonth.size,
+                month: monthLabel,
+              })}
+            </p>
+          </div>
+        </Card>
+      )}
+
       {workspace.recurringIncome.length === 0 ? (
         <EmptyState
           title={t("ri.emptyTitle")}
@@ -108,7 +164,9 @@ export default function RecurringIncomePage() {
         />
       ) : (
         <Card padding="none" className="divide-y divide-[var(--border)] overflow-hidden">
-          {workspace.recurringIncome.map((rec) => (
+          {workspace.recurringIncome.map((rec) => {
+            const isLogged = loggedIdsThisMonth.has(rec.id);
+            return (
             <div
               key={rec.id}
               className={`flex flex-wrap items-center justify-between gap-3 px-5 py-4 ${
@@ -118,13 +176,19 @@ export default function RecurringIncomePage() {
               <div className="flex items-center gap-3 min-w-0">
                 <CategoryIcon icon="trending-up" color="#10B981" />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate text-sm font-semibold text-[var(--text)]">
                       {rec.sourceName}
                     </p>
                     <Badge variant={rec.active ? "green" : "neutral"}>
                       {rec.active ? t("common.active") : t("common.paused")}
                     </Badge>
+                    {isLogged && (
+                      <Badge variant="purple">
+                        <CheckCircle2 className="h-3 w-3" />
+                        {t("ri.loggedForMonth")}
+                      </Badge>
+                    )}
                   </div>
                   <p className="text-xs text-[var(--muted)] tabular-nums">
                     {formatCurrency(rec.expectedAmount, rec.currency)} {t("ri.perMonth")}
@@ -132,6 +196,17 @@ export default function RecurringIncomePage() {
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                {rec.active && !isLogged && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    tooltip={t("btip.logIncomeNow")}
+                    onClick={() => logRecurringIncomeForMonth(rec.id, activeYear, activeMonth)}
+                  >
+                    <CalendarPlus className="h-4 w-4 text-[#10B981]" />
+                    <span className="hidden sm:inline">{t("ri.logForMonth", { month: monthLabel })}</span>
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -161,7 +236,8 @@ export default function RecurringIncomePage() {
                 </Button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </Card>
       )}
 

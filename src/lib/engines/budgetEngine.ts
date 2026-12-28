@@ -441,7 +441,7 @@ export function applyQuickAllocate(
           reason,
           modifiedAt: reasonTimestamp,
         },
-      ],
+      ].slice(-50),
     };
   };
 
@@ -710,6 +710,7 @@ export function buildDraftBudgetFromPrevious(params: {
     allocations = customAllocations.map((a) => ({
       ...a,
       plannedAmount: round2(a.currentAmount),
+      adjustmentHistory: a.adjustmentHistory.slice(-50),
     }));
   } else if (previousBudget && previousBudget.allocations.length > 0) {
     allocations = previousBudget.allocations.map((a) => ({

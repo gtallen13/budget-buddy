@@ -37,7 +37,12 @@ import {
 } from "@/lib/engines/currency";
 import { syncNotifications } from "@/lib/engines/notificationsEngine";
 import { LANGUAGE_STORAGE_KEY, translate } from "@/lib/i18n/translations";
-import { createFreshGuestWorkspace } from "@/lib/engines/seedData";
+import {
+  applyInitialSetupToWorkspace,
+  createFreshGuestWorkspace,
+  type InitialSetupExpenseInput,
+  type InitialSetupIncomeInput,
+} from "@/lib/engines/seedData";
 import {
   firebaseRepository,
   getRepository,
@@ -77,6 +82,7 @@ interface BudgetStoreState {
   language: Language;
   tutorialOpen: boolean;
   showTutorialPointer: boolean;
+  pendingTutorialPref: TutorialPreference;
   workspace: WorkspaceSnapshot | null;
   activeYear: number;
   activeMonth: number;
@@ -97,6 +103,14 @@ interface BudgetStoreState {
     baseCurrency?: Currency;
     selectedRecurring?: { name: string; amount: number; categoryName: string; dueDay?: number }[];
     tutorialPreference?: TutorialPreference;
+    skipSetup?: boolean;
+  }) => Promise<void>;
+  completeInitialSetup: (params: {
+    displayName?: string;
+    baseCurrency: Currency;
+    recurringIncome: InitialSetupIncomeInput[];
+    recurringExpenses: InitialSetupExpenseInput[];
+    applyToCurrentMonth: boolean;
   }) => Promise<void>;
   signInWithGoogle: (params?: {
     baseCurrency?: Currency;
@@ -232,6 +246,7 @@ interface BudgetStoreState {
   updateRecurringIncome: (id: string, patch: Partial<RecurringIncome>) => Promise<void>;
   deleteRecurringIncome: (id: string) => Promise<void>;
   toggleRecurringIncome: (id: string) => Promise<void>;
+  logRecurringIncomeForMonth: (recurringId: string, year: number, month: number) => Promise<void>;
 
   // Notifications
   markNotificationRead: (id: string) => Promise<void>;
@@ -506,6 +521,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     language: "en",
     tutorialOpen: false,
     showTutorialPointer: false,
+    pendingTutorialPref: "none",
     workspace: null,
     activeYear: 2026,
     activeMonth: 7,
@@ -629,11 +645,13 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     startAsGuest: async (params = {}) => {
       const lang = get().language;
       const pref = params.tutorialPreference ?? "none";
+      const skipSetup = Boolean(params.skipSetup);
       let ws = createFreshGuestWorkspace({
         displayName: params.displayName,
         baseCurrency: params.baseCurrency,
         selectedRecurring: params.selectedRecurring,
         authProvider: "guest",
+        onboardingCompleted: skipSetup,
       });
 
       if (isFirebaseConfigured()) {
@@ -654,12 +672,35 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         workspace: finalized,
         activeYear: year,
         activeMonth: month,
-        tutorialOpen: pref === "auto",
-        showTutorialPointer: pref === "hint",
+        tutorialOpen: skipSetup ? pref === "auto" : false,
+        showTutorialPointer: skipSetup ? pref === "hint" : false,
+        pendingTutorialPref: skipSetup ? "none" : pref,
       });
       applyThemeClass(finalized.user.theme);
       saveStoredLanguage(lang);
       await getRepository().save(finalized);
+    },
+
+    completeInitialSetup: async (params) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const { activeYear, activeMonth, pendingTutorialPref, language } = get();
+      const updated = applyInitialSetupToWorkspace({
+        ws,
+        displayName: params.displayName,
+        baseCurrency: params.baseCurrency,
+        recurringIncomeItems: params.recurringIncome,
+        recurringExpenseItems: params.recurringExpenses,
+        applyToCurrentMonth: params.applyToCurrentMonth,
+        year: activeYear,
+        month: activeMonth,
+      });
+      await persist(updated, language);
+      set({
+        tutorialOpen: pendingTutorialPref === "auto",
+        showTutorialPointer: pendingTutorialPref === "hint",
+        pendingTutorialPref: "none",
+      });
     },
 
     signInWithGoogle: async (params = {}) => {
@@ -674,12 +715,14 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
 
         const fbUser = await firebaseSignInWithGoogle();
         let ws = await firebaseRepository.load();
+        const isBrandNew = !ws;
         if (!ws) {
           ws = createFreshGuestWorkspace({
             displayName: resolveFirebaseDisplayName(fbUser),
             email: fbUser.email ?? "",
             baseCurrency: params.baseCurrency ?? "HNL",
             authProvider: "google",
+            onboardingCompleted: false,
           });
           ws = rekeyWorkspaceUserId(ws, fbUser.uid, {
             email: fbUser.email ?? "",
@@ -713,8 +756,9 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           workspace: finalized,
           activeYear: year,
           activeMonth: month,
-          tutorialOpen: pref === "auto",
-          showTutorialPointer: pref === "hint",
+          tutorialOpen: isBrandNew ? false : pref === "auto",
+          showTutorialPointer: isBrandNew ? false : pref === "hint",
+          pendingTutorialPref: isBrandNew ? pref : "none",
         });
         return { ok: true };
       } catch (err) {
@@ -735,12 +779,14 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
 
         const fbUser = await firebaseSignInWithEmail(email, password);
         let ws = await firebaseRepository.load();
+        const isBrandNew = !ws;
         if (!ws) {
           ws = createFreshGuestWorkspace({
             displayName: resolveFirebaseDisplayName(fbUser),
             email: fbUser.email ?? email,
             baseCurrency: baseCurrency ?? "HNL",
             authProvider: "email",
+            onboardingCompleted: false,
           });
           ws = rekeyWorkspaceUserId(ws, fbUser.uid, {
             email: fbUser.email ?? email,
@@ -771,8 +817,9 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           workspace: finalized,
           activeYear: year,
           activeMonth: month,
-          tutorialOpen: pref === "auto",
-          showTutorialPointer: pref === "hint",
+          tutorialOpen: isBrandNew ? false : pref === "auto",
+          showTutorialPointer: isBrandNew ? false : pref === "hint",
+          pendingTutorialPref: isBrandNew ? pref : "none",
         });
         return { ok: true };
       } catch (err) {
@@ -797,6 +844,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           email: fbUser.email ?? email,
           baseCurrency: baseCurrency ?? "HNL",
           authProvider: "email",
+          onboardingCompleted: false,
         });
         ws = rekeyWorkspaceUserId(ws, fbUser.uid, {
           email: fbUser.email ?? email,
@@ -816,8 +864,9 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           workspace: finalized,
           activeYear: year,
           activeMonth: month,
-          tutorialOpen: pref === "auto",
-          showTutorialPointer: pref === "hint",
+          tutorialOpen: false,
+          showTutorialPointer: false,
+          pendingTutorialPref: pref,
         });
         return { ok: true };
       } catch (err) {
@@ -908,6 +957,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         workspace: null,
         tutorialOpen: false,
         showTutorialPointer: false,
+        pendingTutorialPref: "none",
         activeYear: now.getFullYear(),
         activeMonth: now.getMonth() + 1,
         quickAddModal: { open: false, defaultType: "expense", editingTransaction: null },
@@ -930,6 +980,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           workspace: null,
           tutorialOpen: false,
           showTutorialPointer: false,
+          pendingTutorialPref: "none",
           activeYear: now.getFullYear(),
           activeMonth: now.getMonth() + 1,
           quickAddModal: { open: false, defaultType: "expense", editingTransaction: null },
@@ -1606,6 +1657,69 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         r.id === id ? { ...r, active: !r.active } : r
       );
       await persist({ ...ws, recurringIncome });
+    },
+
+    logRecurringIncomeForMonth: async (recurringId, year, month) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const rec = ws.recurringIncome.find((r) => r.id === recurringId);
+      if (!rec) return;
+      const monthKey = getMonthKey(year, month);
+      const alreadyLogged = ws.transactions.some(
+        (t) =>
+          t.type === "income" &&
+          t.recurringIncomeId === recurringId &&
+          t.date.slice(0, 7) === monthKey
+      );
+      if (alreadyLogged) return;
+
+      const rate = getExchangeRateForMonth(ws.monthlyExchangeRates, year, month);
+      let budgets = [...ws.budgets];
+      let targetBudget = budgets.find((b) => b.year === year && b.month === month);
+      if (!targetBudget) {
+        const created = buildDraftBudgetFromPrevious({
+          userId: ws.user.id,
+          year,
+          month,
+          previousBudget: budgets[0] ?? null,
+          categories: ws.categories,
+          recurringExpenses: [],
+          recurringIncome: [],
+          baseCurrency: ws.user.baseCurrency,
+          usdToHnl: rate,
+          activateImmediately: budgets.length === 0,
+        });
+        targetBudget = created.budget;
+        budgets = [targetBudget, ...budgets];
+      }
+
+      const newTx: Transaction = {
+        id: generateId("tx"),
+        userId: ws.user.id,
+        budgetId: targetBudget.id,
+        type: "income",
+        sourceName: rec.sourceName,
+        description: rec.sourceName,
+        amountOriginal: round2(rec.expectedAmount),
+        currency: rec.currency,
+        exchangeRate: rate,
+        amountBaseCurrency: convertCurrency(
+          rec.expectedAmount,
+          rec.currency,
+          ws.user.baseCurrency,
+          rate
+        ),
+        date: `${monthKey}-01`,
+        recurringIncomeId: rec.id,
+        recurringConfirmed: true,
+        createdAt: new Date().toISOString(),
+      };
+
+      await persist({
+        ...ws,
+        budgets,
+        transactions: [newTx, ...ws.transactions],
+      });
     },
 
     markNotificationRead: async (id) => {

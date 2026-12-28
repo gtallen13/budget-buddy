@@ -32,6 +32,7 @@ import {
 } from "@/lib/engines/currency";
 import { cn } from "@/lib/utils";
 import { OnboardingFlow } from "@/components/onboarding/OnboardingFlow";
+import { FirstRunSetupWizard } from "@/components/onboarding/FirstRunSetupWizard";
 import { TransactionFormModal } from "@/components/transactions/TransactionFormModal";
 import { ExchangeRateModal } from "@/components/layout/ExchangeRateModal";
 import { BudgetTutorialModal } from "@/components/tutorial/BudgetTutorialModal";
@@ -111,6 +112,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   if (!isAuthenticated || !workspace) {
     return <OnboardingFlow />;
+  }
+
+  if (workspace.user.onboardingCompleted === false) {
+    return <FirstRunSetupWizard />;
   }
 
   const unreadCount = workspace.notifications.filter((n) => !n.isRead).length;

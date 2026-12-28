@@ -403,6 +403,54 @@ export default function DashboardPage() {
         </Card>
       </div>
 
+      {totals.totalIncome <= 0 && (
+        <Card className="border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 space-y-3.5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#10B981] text-white shadow-sm">
+              <TrendingUp className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <Badge variant="green" className="mb-1.5">
+                {t("dash.incomePromptBadge")}
+              </Badge>
+              <h2 className="font-display text-base sm:text-lg font-bold text-[var(--text)]">
+                {t("dash.incomePromptTitle")}
+              </h2>
+              <p className="mt-0.5 text-xs sm:text-sm text-[var(--muted)] leading-relaxed">
+                {t("dash.incomePromptDesc")}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            <Button
+              size="sm"
+              variant="success"
+              tooltip={t("btip.quickIncome")}
+              onClick={() => openQuickAdd("income")}
+            >
+              <Plus className="h-4 w-4" />
+              {t("dash.incomePromptAddNow")}
+            </Button>
+            <Link
+              href="/profile/recurring-income"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 text-xs font-semibold text-[var(--text)] hover:border-[#10B981]/50 transition-colors"
+            >
+              {t("dash.incomePromptRecInc")}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            {workspace.recurringExpenses.length === 0 && (
+              <Link
+                href="/profile/recurring-expenses"
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 text-xs font-semibold text-[var(--text)] hover:border-[#6D28D9]/50 transition-colors"
+              >
+                {t("dash.incomePromptRecExp")}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
+          </div>
+        </Card>
+      )}
+
       {snowball && activeDebts.length > 0 && (
         <Tooltip text={t("btip.debtSnowball")} className="w-full block">
           <Link href="/debt" className="block group">

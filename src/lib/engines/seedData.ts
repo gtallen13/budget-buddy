@@ -10,11 +10,26 @@ import type {
   UserProfile,
   WorkspaceSnapshot,
 } from "@/types/models";
-import { generateId } from "@/lib/utils";
+import { generateId, round2 } from "@/lib/utils";
 import { evaluateAchievements } from "./achievementsEngine";
 import { computeBudgetTotals, getMonthTransactions } from "./budgetEngine";
-import { convertCurrency, DEFAULT_USD_TO_HNL, getBudgetId } from "./currency";
+import {
+  convertCurrency,
+  DEFAULT_USD_TO_HNL,
+  getBudgetId,
+  getDaysInMonth,
+  getExchangeRateForMonth,
+  getMonthKey,
+} from "./currency";
 import { syncNotifications } from "./notificationsEngine";
+
+export const COMMON_RECURRING_INCOME_PRESETS = [
+  { key: "salary", name: "Salary" },
+  { key: "biweekly", name: "Biweekly Pay" },
+  { key: "freelance", name: "Freelance" },
+  { key: "business", name: "Business" },
+  { key: "remittances", name: "Remittances" },
+] as const;
 
 export const COMMON_RECURRING_PRESETS = [
   { name: "Rent", amount: 8500, categoryName: "Housing", dueDay: 1 },
@@ -26,6 +41,20 @@ export const COMMON_RECURRING_PRESETS = [
   { name: "Loans", amount: 2500, categoryName: "Loans", dueDay: 25 },
   { name: "Streaming Services", amount: 350, categoryName: "Entertainment", dueDay: 22 },
 ];
+
+export interface InitialSetupIncomeInput {
+  sourceName: string;
+  expectedAmount: number;
+  currency: Currency;
+}
+
+export interface InitialSetupExpenseInput {
+  name: string;
+  expectedAmount: number;
+  currency: Currency;
+  categoryName: string;
+  dueDay?: number;
+}
 
 export function createDefaultCategories(userId: string): Category[] {
   const now = new Date().toISOString();
@@ -59,6 +88,7 @@ export function createFreshGuestWorkspace(params: {
   selectedRecurring?: { name: string; amount: number; categoryName: string; dueDay?: number }[];
   authProvider?: UserProfile["authProvider"];
   email?: string;
+  onboardingCompleted?: boolean;
 }): WorkspaceSnapshot {
   const userId = generateId("usr");
   const nowDate = new Date();
@@ -97,7 +127,7 @@ export function createFreshGuestWorkspace(params: {
     country: baseCurrency === "HNL" ? "Honduras" : "United States",
     timezone: "America/Tegucigalpa",
     financialGoals: ["Build an emergency fund", "Follow a zero-based monthly budget"],
-    onboardingCompleted: true,
+    onboardingCompleted: params.onboardingCompleted ?? true,
     createdAt: now,
     updatedAt: now,
   };
@@ -582,6 +612,230 @@ export function createDemoWorkspace(): WorkspaceSnapshot {
     debtPlan: {
       extraMonthlyPayment: 0,
       cushionTipDismissed: false,
+      updatedAt: now,
+    },
+  };
+}
+
+/**
+ * Applies the unified 3-step Income-First Setup Wizard choices to a workspace:
+ * - Saves real recurring income and recurring expenses entered by the user
+ * - Optionally logs them into the current month's budget, pre-allocates expense
+ *   categories, and activates the budget when income > 0
+ * - Marks user.onboardingCompleted = true so returning users never repeat setup
+ */
+export function applyInitialSetupToWorkspace(params: {
+  ws: WorkspaceSnapshot;
+  displayName?: string;
+  baseCurrency: Currency;
+  recurringIncomeItems: InitialSetupIncomeInput[];
+  recurringExpenseItems: InitialSetupExpenseInput[];
+  applyToCurrentMonth: boolean;
+  year: number;
+  month: number;
+}): WorkspaceSnapshot {
+  const {
+    ws,
+    displayName,
+    baseCurrency,
+    recurringIncomeItems,
+    recurringExpenseItems,
+    applyToCurrentMonth,
+    year,
+    month,
+  } = params;
+
+  const now = new Date().toISOString();
+  const userId = ws.user.id;
+  const monthKey = getMonthKey(year, month);
+  const daysInMonth = getDaysInMonth(year, month);
+  const rate = getExchangeRateForMonth(ws.monthlyExchangeRates, year, month);
+
+  const findCatId = (categoryName: string) => {
+    const clean = categoryName.trim().toLowerCase();
+    return (
+      ws.categories.find((c) => !c.archived && c.name.trim().toLowerCase() === clean)?.id ??
+      ws.categories.find((c) => !c.archived && c.name.trim().toLowerCase() === "other")?.id ??
+      ws.categories.find((c) => !c.archived && !c.isSystem)?.id ??
+      ws.categories[0]?.id ??
+      ""
+    );
+  };
+
+  const paymentMethods =
+    ws.transactions.length === 0
+      ? ws.paymentMethods.map((pm) => ({ ...pm, currency: baseCurrency }))
+      : ws.paymentMethods;
+  const defaultPmId =
+    paymentMethods.find((p) => !p.archived && p.type === "debit")?.id ??
+    paymentMethods.find((p) => !p.archived)?.id;
+
+  const newRecurringIncome: RecurringIncome[] = recurringIncomeItems
+    .filter((item) => item.sourceName.trim().length > 0 && Number.isFinite(item.expectedAmount) && item.expectedAmount > 0)
+    .map((item) => ({
+      id: generateId("rec_inc"),
+      userId,
+      sourceName: item.sourceName.trim(),
+      expectedAmount: round2(item.expectedAmount),
+      currency: item.currency,
+      active: true,
+      createdAt: now,
+    }));
+
+  const newRecurringExpenses: RecurringExpense[] = recurringExpenseItems
+    .filter((item) => item.name.trim().length > 0 && Number.isFinite(item.expectedAmount) && item.expectedAmount > 0)
+    .map((item) => ({
+      id: generateId("rec_exp"),
+      userId,
+      name: item.name.trim(),
+      expectedAmount: round2(item.expectedAmount),
+      currency: item.currency,
+      categoryId: findCatId(item.categoryName),
+      paymentMethodId: defaultPmId,
+      dueDay: Math.min(31, Math.max(1, Math.round(item.dueDay ?? 1))),
+      active: true,
+      createdAt: now,
+    }));
+
+  let budgets = [...ws.budgets];
+  let transactions = [...ws.transactions];
+
+  const shouldApply =
+    applyToCurrentMonth && (newRecurringIncome.length > 0 || newRecurringExpenses.length > 0);
+
+  if (shouldApply) {
+    const budgetId = getBudgetId(year, month, userId);
+    let targetBudget = budgets.find((b) => b.year === year && b.month === month);
+    if (!targetBudget) {
+      targetBudget = {
+        id: budgetId,
+        userId,
+        year,
+        month,
+        status: "draft",
+        totalIncome: 0,
+        totalAllocated: 0,
+        totalSpent: 0,
+        unallocatedAmount: 0,
+        allocations: ws.categories
+          .filter((c) => !c.archived && !c.isSystem)
+          .map((c) => ({
+            categoryId: c.id,
+            plannedAmount: 0,
+            currentAmount: 0,
+            adjustmentHistory: [],
+          })),
+        createdAt: now,
+      };
+      budgets = [targetBudget, ...budgets];
+    }
+
+    const generatedTxs: Transaction[] = [];
+    let generatedIncomeBase = 0;
+    const expenseByCategoryBase = new Map<string, number>();
+
+    for (const ri of newRecurringIncome) {
+      const baseAmt = convertCurrency(ri.expectedAmount, ri.currency, baseCurrency, rate);
+      generatedIncomeBase = round2(generatedIncomeBase + baseAmt);
+      generatedTxs.push({
+        id: generateId("tx"),
+        userId,
+        budgetId: targetBudget.id,
+        type: "income",
+        sourceName: ri.sourceName,
+        description: ri.sourceName,
+        amountOriginal: ri.expectedAmount,
+        currency: ri.currency,
+        exchangeRate: rate,
+        amountBaseCurrency: baseAmt,
+        date: `${monthKey}-01`,
+        recurringIncomeId: ri.id,
+        recurringConfirmed: true,
+        createdAt: now,
+      });
+    }
+
+    for (const re of newRecurringExpenses) {
+      const baseAmt = convertCurrency(re.expectedAmount, re.currency, baseCurrency, rate);
+      expenseByCategoryBase.set(
+        re.categoryId,
+        round2((expenseByCategoryBase.get(re.categoryId) ?? 0) + baseAmt)
+      );
+      const clampedDue = Math.min(daysInMonth, Math.max(1, re.dueDay ?? 1));
+      generatedTxs.push({
+        id: generateId("tx"),
+        userId,
+        budgetId: targetBudget.id,
+        type: "expense",
+        categoryId: re.categoryId,
+        paymentMethodId: re.paymentMethodId ?? defaultPmId,
+        description: re.name,
+        amountOriginal: re.expectedAmount,
+        currency: re.currency,
+        exchangeRate: rate,
+        amountBaseCurrency: baseAmt,
+        date: `${monthKey}-${String(clampedDue).padStart(2, "0")}`,
+        recurringExpenseId: re.id,
+        recurringConfirmed: false,
+        createdAt: now,
+      });
+    }
+
+    transactions = [...generatedTxs, ...transactions];
+
+    const updatedAllocs = [...targetBudget.allocations];
+    for (const [catId, requiredBase] of expenseByCategoryBase.entries()) {
+      const idx = updatedAllocs.findIndex((a) => a.categoryId === catId);
+      if (idx >= 0) {
+        const current = updatedAllocs[idx];
+        const nextAmount = round2(Math.max(current.currentAmount, requiredBase));
+        updatedAllocs[idx] = {
+          ...current,
+          plannedAmount: round2(Math.max(current.plannedAmount, nextAmount)),
+          currentAmount: nextAmount,
+        };
+      } else {
+        updatedAllocs.push({
+          categoryId: catId,
+          plannedAmount: requiredBase,
+          currentAmount: requiredBase,
+          adjustmentHistory: [],
+        });
+      }
+    }
+
+    const monthTxs = getMonthTransactions(transactions, targetBudget.id, year, month);
+    const updatedDraft: Budget = {
+      ...targetBudget,
+      allocations: updatedAllocs,
+      status: generatedIncomeBase > 0 ? "active" : targetBudget.status,
+      activatedAt: generatedIncomeBase > 0 ? targetBudget.activatedAt ?? now : targetBudget.activatedAt,
+    };
+    const totals = computeBudgetTotals(updatedDraft, monthTxs, ws.categories);
+    const finalBudget: Budget = {
+      ...updatedDraft,
+      totalIncome: totals.totalIncome,
+      totalAllocated: totals.totalAllocated,
+      totalSpent: totals.totalSpent,
+      unallocatedAmount: totals.unallocatedAmount,
+    };
+
+    budgets = budgets.map((b) => (b.id === finalBudget.id ? finalBudget : b));
+  }
+
+  return {
+    ...ws,
+    paymentMethods,
+    budgets,
+    transactions,
+    recurringIncome: [...ws.recurringIncome, ...newRecurringIncome],
+    recurringExpenses: [...ws.recurringExpenses, ...newRecurringExpenses],
+    user: {
+      ...ws.user,
+      displayName: displayName?.trim() || ws.user.displayName,
+      baseCurrency,
+      country: baseCurrency === "HNL" ? "Honduras" : "United States",
+      onboardingCompleted: true,
       updatedAt: now,
     },
   };

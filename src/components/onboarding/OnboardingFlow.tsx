@@ -3,21 +3,15 @@
 import { useState } from "react";
 import {
   ArrowRight,
-  Check,
   HelpCircle,
   PieChart,
-  Plus,
   Sparkles,
   TrendingUp,
 } from "lucide-react";
 import Link from "next/link";
-import type { Currency } from "@/types/models";
 import { useBudgetStore, type TutorialPreference } from "@/store/useBudgetStore";
 import { isFirebaseConfigured } from "@/lib/storage/firebaseConfig";
 import { useTranslation } from "@/lib/i18n/useTranslation";
-import { translateRecurringPresetName } from "@/lib/i18n/translations";
-import { COMMON_RECURRING_PRESETS } from "@/lib/engines/seedData";
-import { formatCurrency } from "@/lib/engines/currency";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/FormFields";
@@ -30,8 +24,7 @@ type Stage =
   | "tutorial_ask"
   | "tutorial_hint"
   | "slides"
-  | "auth"
-  | "setup";
+  | "auth";
 
 export function OnboardingFlow() {
   const startAsGuest = useBudgetStore((s) => s.startAsGuest);
@@ -40,11 +33,12 @@ export function OnboardingFlow() {
   const registerWithEmail = useBudgetStore((s) => s.registerWithEmail);
   const sendPasswordReset = useBudgetStore((s) => s.sendPasswordReset);
   const authLoading = useBudgetStore((s) => s.authLoading);
-  const { language, t } = useTranslation();
+  const { t } = useTranslation();
 
   const [stage, setStage] = useState<Stage>("welcome");
   const [slideIdx, setSlideIdx] = useState(0);
   const [tutorialPref, setTutorialPref] = useState<TutorialPreference>("none");
+  const [startingGuest, setStartingGuest] = useState(false);
 
   // Auth form state
   const [authMode, setAuthMode] = useState<"login" | "register" | "forgot">("login");
@@ -55,62 +49,24 @@ export function OnboardingFlow() {
   const [authError, setAuthError] = useState<string | null>(null);
   const firebaseReady = isFirebaseConfigured();
 
-  // Setup state
-  const [displayName, setDisplayName] = useState("");
-  const [baseCurrency, setBaseCurrency] = useState<Currency>("HNL");
-  const [selectedPresets, setSelectedPresets] = useState<string[]>([
-    "Rent",
-    "Internet",
-    "Electricity",
-  ]);
-  const [customName, setCustomName] = useState("");
-  const [customAmount, setCustomAmount] = useState("");
-  const [customList, setCustomList] = useState<
-    { name: string; amount: number; categoryName: string }[]
-  >([]);
-
-  const togglePreset = (name: string) => {
-    setSelectedPresets((prev) =>
-      prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]
-    );
-  };
-
-  const addCustomRecurring = () => {
-    const amt = Number(customAmount);
-    if (!customName.trim() || !Number.isFinite(amt) || amt <= 0) return;
-    setCustomList((prev) => [
-      ...prev,
-      { name: customName.trim(), amount: amt, categoryName: "Other" },
-    ]);
-    setCustomName("");
-    setCustomAmount("");
-  };
-
-  const finishSetup = async () => {
-    const chosen = [
-      ...COMMON_RECURRING_PRESETS.filter((p) => selectedPresets.includes(p.name)).map(
-        (p) => ({
-          name: p.name,
-          amount: p.amount,
-          categoryName: p.categoryName,
-          dueDay: p.dueDay,
-        })
-      ),
-      ...customList.map((c) => ({ ...c, dueDay: 1 })),
-    ];
-    await startAsGuest({
-      displayName: displayName.trim() || (language === "es" ? "Amigo" : "Friend"),
-      baseCurrency,
-      selectedRecurring: chosen,
-      tutorialPreference: tutorialPref,
-    });
+  const handleStartGuest = async () => {
+    if (startingGuest) return;
+    setStartingGuest(true);
+    try {
+      await startAsGuest({
+        baseCurrency: "HNL",
+        tutorialPreference: tutorialPref,
+      });
+    } finally {
+      setStartingGuest(false);
+    }
   };
 
   const handleGoogleAuth = async () => {
     setAuthError(null);
     setAuthMessage(null);
     const res = await signInWithGoogle({
-      baseCurrency,
+      baseCurrency: "HNL",
       tutorialPreference: tutorialPref,
     });
     if (!res.ok) setAuthError(res.error);
@@ -138,7 +94,7 @@ export function OnboardingFlow() {
         displayName: authName.trim() || authEmail.split("@")[0] || "Friend",
         email: authEmail,
         password: authPassword,
-        baseCurrency,
+        baseCurrency: "HNL",
         tutorialPreference: tutorialPref,
       });
       if (!res.ok) setAuthError(res.error);
@@ -146,7 +102,7 @@ export function OnboardingFlow() {
       const res = await signInWithEmail({
         email: authEmail,
         password: authPassword,
-        baseCurrency,
+        baseCurrency: "HNL",
         tutorialPreference: tutorialPref,
       });
       if (!res.ok) setAuthError(res.error);
@@ -421,8 +377,9 @@ export function OnboardingFlow() {
               </div>
               <button
                 type="button"
-                onClick={() => setStage("setup")}
-                className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                disabled={startingGuest || authLoading}
+                onClick={handleStartGuest}
+                className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)] cursor-pointer disabled:opacity-50"
               >
                 {t("common.skip")}
               </button>
@@ -447,10 +404,11 @@ export function OnboardingFlow() {
               )}
               <Button
                 fullWidth
+                disabled={slideIdx === slides.length - 1 && (startingGuest || authLoading)}
                 onClick={() =>
                   slideIdx < slides.length - 1
                     ? setSlideIdx((s) => s + 1)
-                    : setStage("setup")
+                    : handleStartGuest()
                 }
               >
                 {slideIdx < slides.length - 1 ? t("common.next") : t("onb.setUpMyBudget")}
@@ -636,138 +594,12 @@ export function OnboardingFlow() {
               </div>
               <button
                 type="button"
-                onClick={() => setStage("setup")}
-                className="mt-1 font-medium text-[#10B981] hover:underline cursor-pointer"
+                disabled={startingGuest || authLoading}
+                onClick={handleStartGuest}
+                className="mt-1 font-medium text-[#10B981] hover:underline cursor-pointer disabled:opacity-50"
               >
                 {t("onb.authGuestInstead")}
               </button>
-            </div>
-          </Card>
-        )}
-
-        {stage === "setup" && (
-          <Card padding="lg">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-display text-xl font-bold text-[var(--text)]">
-                {t("onb.setupTitle")}
-              </h2>
-              <button
-                type="button"
-                onClick={() =>
-                  startAsGuest({ baseCurrency, tutorialPreference: tutorialPref })
-                }
-                className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
-              >
-                {t("onb.setupSkip")}
-              </button>
-            </div>
-            <p className="text-xs text-[var(--muted)] mb-5">{t("onb.setupSubtitle")}</p>
-
-            <div className="space-y-5">
-              <Input
-                label={t("onb.setupNameLabel")}
-                id="setup-name"
-                placeholder="Alex"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-              />
-
-              <div>
-                <p className="text-sm font-medium text-[var(--text)] mb-2">
-                  {t("onb.setupBaseCurrency")}
-                </p>
-                <div className="grid grid-cols-2 gap-3">
-                  {(["HNL", "USD"] as Currency[]).map((cur) => (
-                    <button
-                      key={cur}
-                      type="button"
-                      onClick={() => setBaseCurrency(cur)}
-                      className={cn(
-                        "flex min-h-[54px] flex-col items-start justify-center rounded-2xl border px-4 py-2 text-left transition-all cursor-pointer",
-                        baseCurrency === cur
-                          ? "border-[#6D28D9] bg-purple-50 dark:bg-purple-500/15"
-                          : "border-[var(--border)] bg-[var(--card)]"
-                      )}
-                    >
-                      <span className="font-display text-sm font-bold text-[var(--text)]">
-                        {cur} {cur === "HNL" ? "(L.)" : "($)"}
-                      </span>
-                      <span className="text-[11px] text-[var(--muted)]">
-                        {cur === "HNL" ? t("onb.setupHnlDesc") : t("onb.setupUsdDesc")}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <p className="text-sm font-medium text-[var(--text)] mb-2">
-                  {t("onb.setupRecurring")}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {COMMON_RECURRING_PRESETS.map((preset) => {
-                    const active = selectedPresets.includes(preset.name);
-                    return (
-                      <button
-                        key={preset.name}
-                        type="button"
-                        onClick={() => togglePreset(preset.name)}
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                          active
-                            ? "border-[#6D28D9] bg-[#6D28D9] text-white"
-                            : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)]"
-                        )}
-                      >
-                        {active && <Check className="h-3 w-3" />}
-                        {translateRecurringPresetName(preset.name, language)}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {customList.length > 0 && (
-                  <div className="mt-2.5 space-y-1.5">
-                    {customList.map((c, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between rounded-xl bg-[var(--surface-subtle)] px-3 py-2 text-xs"
-                      >
-                        <span className="font-medium">{c.name}</span>
-                        <span className="tabular-nums text-[var(--muted)]">
-                          {formatCurrency(c.amount, baseCurrency)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="mt-3 flex gap-2">
-                  <input
-                    type="text"
-                    placeholder={t("onb.setupCustomPlaceholder")}
-                    value={customName}
-                    onChange={(e) => setCustomName(e.target.value)}
-                    className="flex-1 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-xs focus:border-[#6D28D9] focus:outline-none"
-                  />
-                  <input
-                    type="number"
-                    placeholder={t("common.amount")}
-                    value={customAmount}
-                    onChange={(e) => setCustomAmount(e.target.value)}
-                    className="w-24 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-xs focus:border-[#6D28D9] focus:outline-none"
-                  />
-                  <Button type="button" size="sm" variant="secondary" onClick={addCustomRecurring}>
-                    <Plus className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <Button fullWidth size="lg" onClick={finishSetup}>
-                  {t("onb.setupStartGuest")}
-                </Button>
-              </div>
             </div>
           </Card>
         )}
