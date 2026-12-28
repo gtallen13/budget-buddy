@@ -66,7 +66,6 @@ const en = {
   "nav.lightMode": "Light Mode",
   "nav.darkMode": "Dark Mode",
   "nav.goodMorning": "Good morning,",
-  "nav.demoMode": "Demo Mode",
   "nav.guestAccount": "Guest Account",
   "nav.budgetTutorial": "Budget Tutorial",
   "nav.tutorialPointerTitle": "Need a walkthrough?",
@@ -77,7 +76,6 @@ const en = {
   "onb.welcomeDesc":
     "Plan every lempira or dollar with zero-based budgeting, live Budget & Spending Wheels, and an encouraging Health Score.",
   "onb.getStarted": "Get Started",
-  "onb.tryDemo": "Try Demo Data (Alex · July 2026)",
   "onb.signIn": "Sign In",
   "onb.footerNote":
     "Local-first guest mode ready immediately · Tailored for Honduras (HNL & USD)",
@@ -124,8 +122,6 @@ const en = {
   "onb.authEmail": "Email Address",
   "onb.authPassword": "Password",
   "onb.authSendReset": "Send Reset Link",
-  "onb.authResetSim":
-    "Reset link simulated! In production with Firebase configured, an email will be sent.",
   "onb.authOrContinue": "OR CONTINUE WITH",
   "onb.authForgotLink": "Forgot Password?",
   "onb.authGuestInstead": "Continue as Guest instead →",
@@ -139,7 +135,6 @@ const en = {
   "onb.setupRecurring": "Common Recurring Expenses",
   "onb.setupCustomPlaceholder": "Custom bill (e.g. Gym)",
   "onb.setupStartGuest": "Start Budgeting as Guest",
-  "onb.setupOrDemo": "Or explore with Alex's demo data",
 
   // First-Budget Interactive Spotlight Tour (simple, friendly, jargon-free)
   "tut.headerTitle": "Quick Tour",
@@ -428,7 +423,6 @@ const en = {
   "prof.exportCsv": "Export CSV",
   "prof.exportExcel": "Export Excel (.xlsx)",
   "prof.exportJson": "Export JSON Backup",
-  "prof.loadDemo": "Load Demo Data (Alex · July 2026)",
   "prof.signOut": "Sign Out",
   "prof.deleteAccount": "Delete Account",
   "prof.upgradeSubtitle": "Convert your Guest Account with 100% data preserved",
@@ -532,7 +526,6 @@ const en = {
   "btip.exportCsv": "Download this month's transactions as a CSV spreadsheet",
   "btip.exportExcel": "Download a multi-sheet Excel (.xlsx) workbook",
   "btip.exportJson": "Download a complete JSON backup of all your data",
-  "btip.loadDemo": "Load Alex's July 2026 sample data to explore charts",
   "btip.signOut": "Sign out and clear local session cache",
   "btip.deleteAccount": "Permanently delete your account and all data",
   "btip.saveMyData": "Upgrade from Guest to a saved account without losing data",
@@ -567,8 +560,8 @@ const en = {
   "auth.resetSent":
     "Password reset email sent! Check your inbox (and spam folder).",
   "auth.working": "Please wait…",
-  "auth.localModeHint":
-    "Running in Local-First mode. Plug in Firebase keys to enable real cloud sign-in across devices.",
+  "auth.notConfigured":
+    "Cloud sign-in (Google & Email) is not active in this build yet. Add your NEXT_PUBLIC_FIREBASE_* keys in Vercel and redeploy, or continue as Guest.",
   "auth.legalNote": "By continuing, you agree to our",
   "auth.privacyPolicy": "Privacy Policy",
   "auth.termsOfService": "Terms of Service",
@@ -680,7 +673,6 @@ const es: Record<TranslationKey, string> = {
   "nav.lightMode": "Modo claro",
   "nav.darkMode": "Modo oscuro",
   "nav.goodMorning": "¡Buenos días,",
-  "nav.demoMode": "Modo demo",
   "nav.guestAccount": "Cuenta invitada",
   "nav.budgetTutorial": "Tutorial de presupuesto",
   "nav.tutorialPointerTitle": "¿Quieres una guía rápida?",
@@ -692,7 +684,6 @@ const es: Record<TranslationKey, string> = {
   "onb.welcomeDesc":
     "Organiza cada lempira o dólar con presupuesto base cero, Ruedas de Presupuesto y Gastos, y un Puntaje de Salud motivador.",
   "onb.getStarted": "Comenzar",
-  "onb.tryDemo": "Probar con datos demo (Alex · Julio 2026)",
   "onb.signIn": "Iniciar sesión",
   "onb.footerNote":
     "Modo invitado local listo al instante · Pensado para Honduras (HNL y USD)",
@@ -741,8 +732,6 @@ const es: Record<TranslationKey, string> = {
   "onb.authEmail": "Correo electrónico",
   "onb.authPassword": "Contraseña",
   "onb.authSendReset": "Enviar enlace",
-  "onb.authResetSim":
-    "¡Enlace simulado! Al conectar Firebase en producción, se enviará un correo real.",
   "onb.authOrContinue": "O CONTINÚA CON",
   "onb.authForgotLink": "¿Olvidaste tu contraseña?",
   "onb.authGuestInstead": "Continuar como invitado →",
@@ -757,7 +746,6 @@ const es: Record<TranslationKey, string> = {
   "onb.setupRecurring": "Gastos recurrentes comunes",
   "onb.setupCustomPlaceholder": "Otro gasto fijo (ej. Gimnasio)",
   "onb.setupStartGuest": "Empezar como invitado",
-  "onb.setupOrDemo": "O explorar con los datos demo de Alex",
 
   // Recorrido guiado interactivo (lenguaje sencillo y amigable)
   "tut.headerTitle": "Recorrido rápido",
@@ -1048,7 +1036,6 @@ const es: Record<TranslationKey, string> = {
   "prof.exportCsv": "Exportar CSV",
   "prof.exportExcel": "Exportar Excel (.xlsx)",
   "prof.exportJson": "Respaldo JSON",
-  "prof.loadDemo": "Cargar datos demo (Alex · Julio 2026)",
   "prof.signOut": "Cerrar sesión",
   "prof.deleteAccount": "Eliminar cuenta",
   "prof.upgradeSubtitle": "Convierte tu cuenta invitada conservando el 100% de tus datos",
@@ -1152,7 +1139,6 @@ const es: Record<TranslationKey, string> = {
   "btip.exportCsv": "Descargar los movimientos del mes en formato CSV",
   "btip.exportExcel": "Descargar un libro completo de Excel (.xlsx)",
   "btip.exportJson": "Descargar un respaldo completo en JSON",
-  "btip.loadDemo": "Cargar datos de ejemplo de Alex (Julio 2026)",
   "btip.signOut": "Cerrar sesión y limpiar caché local",
   "btip.deleteAccount": "Eliminar permanentemente tu cuenta y todos tus datos",
   "btip.saveMyData": "Pasar de invitado a cuenta guardada sin perder datos",
@@ -1187,8 +1173,8 @@ const es: Record<TranslationKey, string> = {
   "auth.resetSent":
     "¡Correo de recuperación enviado! Revisa tu bandeja de entrada (y correo no deseado).",
   "auth.working": "Un momento…",
-  "auth.localModeHint":
-    "Modo local activo. Al agregar tus claves de Firebase se activará el inicio real en la nube.",
+  "auth.notConfigured":
+    "El inicio de sesión en la nube (Google y correo) aún no está activo en esta compilación. Agrega tus claves NEXT_PUBLIC_FIREBASE_* en Vercel y vuelve a desplegar, o continúa como invitado.",
   "auth.legalNote": "Al continuar, aceptas nuestra",
   "auth.privacyPolicy": "Política de Privacidad",
   "auth.termsOfService": "Términos de Servicio",

@@ -2,7 +2,6 @@
 
 import { create } from "zustand";
 import type {
-  AuthProviderType,
   Budget,
   BudgetAllocation,
   Category,
@@ -35,11 +34,8 @@ import {
   getMonthKey,
 } from "@/lib/engines/currency";
 import { syncNotifications } from "@/lib/engines/notificationsEngine";
-import { LANGUAGE_STORAGE_KEY } from "@/lib/i18n/translations";
-import {
-  createDemoWorkspace,
-  createFreshGuestWorkspace,
-} from "@/lib/engines/seedData";
+import { LANGUAGE_STORAGE_KEY, translate } from "@/lib/i18n/translations";
+import { createFreshGuestWorkspace } from "@/lib/engines/seedData";
 import {
   firebaseRepository,
   getRepository,
@@ -100,7 +96,6 @@ interface BudgetStoreState {
     selectedRecurring?: { name: string; amount: number; categoryName: string; dueDay?: number }[];
     tutorialPreference?: TutorialPreference;
   }) => Promise<void>;
-  loadDemoData: (params?: { tutorialPreference?: TutorialPreference }) => Promise<void>;
   signInWithGoogle: (params?: {
     baseCurrency?: Currency;
     tutorialPreference?: TutorialPreference;
@@ -119,24 +114,12 @@ interface BudgetStoreState {
     tutorialPreference?: TutorialPreference;
   }) => Promise<AuthActionResult>;
   sendPasswordReset: (email: string) => Promise<AuthActionResult>;
-  signInLocal: (params: {
-    displayName: string;
-    email: string;
-    provider: Exclude<AuthProviderType, "guest">;
-    baseCurrency?: Currency;
-    tutorialPreference?: TutorialPreference;
-  }) => Promise<void>;
   upgradeGuestWithGoogle: () => Promise<AuthActionResult>;
   upgradeGuestWithEmail: (params: {
     email: string;
     password: string;
     displayName?: string;
   }) => Promise<AuthActionResult>;
-  upgradeGuestAccount: (params: {
-    provider: Exclude<AuthProviderType, "guest">;
-    email: string;
-    displayName?: string;
-  }) => Promise<void>;
   logout: () => Promise<void>;
   deleteAccount: (params?: { password?: string }) => Promise<AuthActionResult>;
   updateProfile: (patch: Partial<UserProfile>) => Promise<void>;
@@ -252,6 +235,38 @@ interface BudgetStoreState {
   markNotificationRead: (id: string) => Promise<void>;
   markNotificationUnread: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+}
+
+const GENERIC_USER_NAMES = new Set(["", "friend", "amigo", "google user"]);
+
+function resolveFirebaseDisplayName(
+  fbUser: {
+    displayName?: string | null;
+    email?: string | null;
+    providerData?: Array<{ displayName?: string | null }>;
+  },
+  existingName?: string | null
+): string {
+  const cleanedExisting = existingName?.trim() ?? "";
+  if (cleanedExisting && !GENERIC_USER_NAMES.has(cleanedExisting.toLowerCase())) {
+    return cleanedExisting;
+  }
+  const fromUser = fbUser.displayName?.trim();
+  if (fromUser) return fromUser;
+  const fromProvider = fbUser.providerData
+    ?.find((p) => p.displayName?.trim())
+    ?.displayName?.trim();
+  if (fromProvider) return fromProvider;
+  const fromEmail = fbUser.email?.split("@")[0]?.trim();
+  if (fromEmail) return fromEmail;
+  return cleanedExisting || "Friend";
+}
+
+function isStaleFakeGoogleWorkspace(ws: WorkspaceSnapshot): boolean {
+  return (
+    ws.user.email === "google@budgetbuddy.app" ||
+    (ws.user.authProvider === "google" && ws.user.displayName === "Google User")
+  );
 }
 
 function finalizeWorkspace(
@@ -450,10 +465,15 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           loaded = await firebaseRepository.load();
           if (!loaded) {
             const localFallback = await localRepository.load();
-            if (localFallback && !localFallback.isDemoData) {
+            if (
+              localFallback &&
+              !localFallback.isDemoData &&
+              localFallback.user.authProvider === "guest" &&
+              !isStaleFakeGoogleWorkspace(localFallback)
+            ) {
               loaded = rekeyWorkspaceUserId(localFallback, fbUser.uid, {
                 email: fbUser.email ?? localFallback.user.email,
-                displayName: fbUser.displayName ?? localFallback.user.displayName,
+                displayName: resolveFirebaseDisplayName(fbUser, localFallback.user.displayName),
                 authProvider: fbUser.isAnonymous
                   ? "guest"
                   : fbUser.providerData.some((p) => p.providerId === "google.com")
@@ -462,7 +482,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
               });
             } else {
               loaded = createFreshGuestWorkspace({
-                displayName: fbUser.displayName ?? fbUser.email?.split("@")[0] ?? "Friend",
+                displayName: resolveFirebaseDisplayName(fbUser),
                 email: fbUser.email ?? "",
                 baseCurrency: "HNL",
                 authProvider: fbUser.isAnonymous
@@ -477,10 +497,22 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           }
         } else {
           // Offline/local-only guest session still works even when Firebase env vars exist
-          loaded = await localRepository.load();
+          const localLoaded = await localRepository.load();
+          if (localLoaded && (localLoaded.isDemoData || isStaleFakeGoogleWorkspace(localLoaded))) {
+            await localRepository.clear();
+            loaded = null;
+          } else {
+            loaded = localLoaded;
+          }
         }
       } else {
-        loaded = await localRepository.load();
+        const localLoaded = await localRepository.load();
+        if (localLoaded && (localLoaded.isDemoData || isStaleFakeGoogleWorkspace(localLoaded))) {
+          await localRepository.clear();
+          loaded = null;
+        } else {
+          loaded = localLoaded;
+        }
       }
 
       if (loaded) {
@@ -553,65 +585,41 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       await getRepository().save(finalized);
     },
 
-    loadDemoData: async (params = {}) => {
-      const lang = get().language;
-      const pref = params.tutorialPreference ?? "hint";
-      const currentTheme = get().workspace?.user.theme ?? "light";
-      const ws = createDemoWorkspace();
-      ws.user.theme = currentTheme;
-      const finalized = finalizeWorkspace(ws, 2026, 7, lang);
-      set({
-        isAuthenticated: true,
-        workspace: finalized,
-        activeYear: 2026,
-        activeMonth: 7,
-        tutorialOpen: pref === "auto",
-        showTutorialPointer: pref === "hint",
-      });
-      applyThemeClass(finalized.user.theme);
-      saveStoredLanguage(lang);
-      await localRepository.save(finalized);
-    },
-
     signInWithGoogle: async (params = {}) => {
       const lang = get().language;
       const pref = params.tutorialPreference ?? "none";
       set({ authLoading: true });
       try {
         if (!isFirebaseConfigured()) {
-          await get().signInLocal({
-            displayName: "Google User",
-            email: "google@budgetbuddy.app",
-            provider: "google",
-            baseCurrency: params.baseCurrency,
-            tutorialPreference: pref,
-          });
           set({ authLoading: false });
-          return { ok: true };
+          return { ok: false, error: translate(lang, "auth.notConfigured") };
         }
 
         const fbUser = await firebaseSignInWithGoogle();
         let ws = await firebaseRepository.load();
         if (!ws) {
           ws = createFreshGuestWorkspace({
-            displayName: fbUser.displayName ?? fbUser.email?.split("@")[0] ?? "Friend",
+            displayName: resolveFirebaseDisplayName(fbUser),
             email: fbUser.email ?? "",
             baseCurrency: params.baseCurrency ?? "HNL",
             authProvider: "google",
           });
           ws = rekeyWorkspaceUserId(ws, fbUser.uid, {
             email: fbUser.email ?? "",
-            displayName: fbUser.displayName ?? ws.user.displayName,
+            displayName: resolveFirebaseDisplayName(fbUser),
             authProvider: "google",
           });
         } else {
+          const cleanEmail =
+            fbUser.email ||
+            (ws.user.email === "google@budgetbuddy.app" ? "" : ws.user.email);
           ws = {
             ...ws,
             user: {
               ...ws.user,
               id: fbUser.uid,
-              email: fbUser.email ?? ws.user.email,
-              displayName: ws.user.displayName || fbUser.displayName || "Friend",
+              email: cleanEmail,
+              displayName: resolveFirebaseDisplayName(fbUser, ws.user.displayName),
               authProvider: "google",
             },
           };
@@ -644,31 +652,35 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       set({ authLoading: true });
       try {
         if (!isFirebaseConfigured()) {
-          await get().signInLocal({
-            displayName: email.split("@")[0] || "Friend",
-            email,
-            provider: "email",
-            baseCurrency,
-            tutorialPreference: pref,
-          });
           set({ authLoading: false });
-          return { ok: true };
+          return { ok: false, error: translate(lang, "auth.notConfigured") };
         }
 
         const fbUser = await firebaseSignInWithEmail(email, password);
         let ws = await firebaseRepository.load();
         if (!ws) {
           ws = createFreshGuestWorkspace({
-            displayName: fbUser.displayName ?? email.split("@")[0] ?? "Friend",
+            displayName: resolveFirebaseDisplayName(fbUser),
             email: fbUser.email ?? email,
             baseCurrency: baseCurrency ?? "HNL",
             authProvider: "email",
           });
           ws = rekeyWorkspaceUserId(ws, fbUser.uid, {
             email: fbUser.email ?? email,
-            displayName: fbUser.displayName ?? email.split("@")[0] ?? "Friend",
+            displayName: resolveFirebaseDisplayName(fbUser),
             authProvider: "email",
           });
+        } else {
+          ws = {
+            ...ws,
+            user: {
+              ...ws.user,
+              id: fbUser.uid,
+              email: fbUser.email ?? ws.user.email,
+              displayName: resolveFirebaseDisplayName(fbUser, ws.user.displayName),
+              authProvider: "email",
+            },
+          };
         }
         const { ws: migratedWs } = migrateWorkspace(ws);
         const { year, month } = getDefaultMonthForWorkspace(migratedWs);
@@ -698,15 +710,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       set({ authLoading: true });
       try {
         if (!isFirebaseConfigured()) {
-          await get().signInLocal({
-            displayName: displayName.trim() || email.split("@")[0] || "Friend",
-            email,
-            provider: "email",
-            baseCurrency,
-            tutorialPreference: pref,
-          });
           set({ authLoading: false });
-          return { ok: true };
+          return { ok: false, error: translate(lang, "auth.notConfigured") };
         }
 
         const fbUser = await firebaseRegisterWithEmail(email, password, displayName);
@@ -747,7 +752,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     sendPasswordReset: async (email) => {
       const lang = get().language;
       if (!isFirebaseConfigured()) {
-        return { ok: true };
+        return { ok: false, error: translate(lang, "auth.notConfigured") };
       }
       try {
         await firebaseSendPasswordReset(email);
@@ -764,18 +769,16 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       set({ authLoading: true });
       try {
         if (!isFirebaseConfigured()) {
-          await get().upgradeGuestAccount({
-            provider: "google",
-            email: ws.user.email || "google@budgetbuddy.app",
-            displayName: ws.user.displayName,
-          });
           set({ authLoading: false });
-          return { ok: true };
+          return { ok: false, error: translate(lang, "auth.notConfigured") };
         }
         const fbUser = await firebaseUpgradeWithGoogle();
+        const cleanEmail =
+          fbUser.email ||
+          (ws.user.email === "google@budgetbuddy.app" ? "" : ws.user.email);
         const rekeyed = rekeyWorkspaceUserId(ws, fbUser.uid, {
-          email: fbUser.email ?? ws.user.email,
-          displayName: ws.user.displayName || fbUser.displayName || "Friend",
+          email: cleanEmail,
+          displayName: resolveFirebaseDisplayName(fbUser, ws.user.displayName),
           authProvider: "google",
         });
         await persist(rekeyed, lang);
@@ -794,13 +797,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       set({ authLoading: true });
       try {
         if (!isFirebaseConfigured()) {
-          await get().upgradeGuestAccount({
-            provider: "email",
-            email,
-            displayName: displayName || ws.user.displayName,
-          });
           set({ authLoading: false });
-          return { ok: true };
+          return { ok: false, error: translate(lang, "auth.notConfigured") };
         }
         const fbUser = await firebaseUpgradeWithEmail(email, password, displayName);
         const rekeyed = rekeyWorkspaceUserId(ws, fbUser.uid, {
@@ -815,51 +813,6 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         set({ authLoading: false });
         return { ok: false, error: mapFirebaseAuthError(err, lang) };
       }
-    },
-
-    signInLocal: async ({ displayName, email, provider, baseCurrency, tutorialPreference }) => {
-      const lang = get().language;
-      const pref = tutorialPreference ?? "none";
-      const existing = get().workspace;
-      if (existing) {
-        await get().upgradeGuestAccount({ provider, email, displayName });
-        return;
-      }
-      const ws = createFreshGuestWorkspace({
-        displayName,
-        email,
-        baseCurrency: baseCurrency ?? "HNL",
-        authProvider: provider,
-      });
-      const now = new Date();
-      const year = now.getFullYear();
-      const month = now.getMonth() + 1;
-      const finalized = finalizeWorkspace(ws, year, month, lang);
-      set({
-        isAuthenticated: true,
-        workspace: finalized,
-        activeYear: year,
-        activeMonth: month,
-        tutorialOpen: pref === "auto",
-        showTutorialPointer: pref === "hint",
-      });
-      applyThemeClass(finalized.user.theme);
-      saveStoredLanguage(lang);
-      await getRepository().save(finalized);
-    },
-
-    upgradeGuestAccount: async ({ provider, email, displayName }) => {
-      const ws = get().workspace;
-      if (!ws) return;
-      await persist({
-        ...ws,
-        user: {
-          ...ws.user,
-          authProvider: provider,
-          email: email.trim(),
-          displayName: displayName?.trim() || ws.user.displayName,
-        },
-      });
     },
 
     logout: async () => {

@@ -221,7 +221,8 @@ export class FirebaseRepository implements DataRepository {
       return snapshot;
     } catch (err) {
       console.error("Firestore load failed, falling back to local cache:", err);
-      return localRepository.load();
+      const cached = await localRepository.load();
+      return cached && cached.user.id === uid ? cached : null;
     }
   }
 

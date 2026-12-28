@@ -246,11 +246,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {workspace.user.displayName}
               </p>
               <p className="truncate text-[11px] text-[var(--muted)]">
-                {workspace.isDemoData
-                  ? t("nav.demoMode")
-                  : workspace.user.authProvider === "guest"
-                    ? t("nav.guestAccount")
-                    : workspace.user.authProvider}
+                {workspace.user.authProvider === "guest"
+                  ? t("nav.guestAccount")
+                  : workspace.user.authProvider}
               </p>
             </div>
           </Link>

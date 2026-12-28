@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Award,
@@ -14,7 +14,6 @@ import {
   Moon,
   Repeat,
   Shield,
-  Sparkles,
   Sun,
   Trash2,
   TrendingUp,
@@ -40,7 +39,6 @@ export default function ProfilePage() {
   const upgradeGuestWithGoogle = useBudgetStore((s) => s.upgradeGuestWithGoogle);
   const upgradeGuestWithEmail = useBudgetStore((s) => s.upgradeGuestWithEmail);
   const authLoading = useBudgetStore((s) => s.authLoading);
-  const loadDemoData = useBudgetStore((s) => s.loadDemoData);
   const logout = useBudgetStore((s) => s.logout);
   const deleteAccount = useBudgetStore((s) => s.deleteAccount);
   const { language, t } = useTranslation();
@@ -66,6 +64,13 @@ export default function ProfilePage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!workspace) return;
+    setDisplayName(workspace.user.displayName);
+    setEmail(workspace.user.email);
+    setUpgradeName(workspace.user.displayName);
+  }, [workspace?.user.id, workspace?.user.displayName, workspace?.user.email]);
 
   if (!workspace) return null;
 
@@ -393,15 +398,6 @@ export default function ProfilePage() {
         </div>
 
         <div className="mt-5 pt-5 border-t border-[var(--border)] flex flex-wrap gap-3">
-          <Button
-            variant="secondary"
-            size="sm"
-            tooltip={t("btip.loadDemo")}
-            onClick={() => loadDemoData({ tutorialPreference: "hint" })}
-          >
-            <Sparkles className="h-4 w-4 text-[#6D28D9]" />
-            {t("prof.loadDemo")}
-          </Button>
           <Button variant="outline" size="sm" tooltip={t("btip.signOut")} onClick={logout}>
             <LogOut className="h-4 w-4" />
             {t("prof.signOut")}
@@ -439,10 +435,15 @@ export default function ProfilePage() {
         size="sm"
       >
         <div className="space-y-4">
+          {!firebaseReady && (
+            <p className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 text-center break-words">
+              {t("auth.notConfigured")}
+            </p>
+          )}
           <Button
             fullWidth
             variant="outline"
-            disabled={authLoading}
+            disabled={authLoading || !firebaseReady}
             tooltip={t("btip.saveMyData")}
             onClick={handleUpgradeGoogle}
           >
@@ -504,7 +505,12 @@ export default function ProfilePage() {
                 {upgradeError}
               </p>
             )}
-            <Button fullWidth type="submit" disabled={authLoading} tooltip={t("btip.saveMyData")}>
+            <Button
+              fullWidth
+              type="submit"
+              disabled={authLoading || !firebaseReady}
+              tooltip={t("btip.saveMyData")}
+            >
               {authLoading ? t("auth.working") : t("prof.convertAccount")}
             </Button>
           </form>

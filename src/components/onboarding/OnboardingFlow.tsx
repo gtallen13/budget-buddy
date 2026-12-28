@@ -35,7 +35,6 @@ type Stage =
 
 export function OnboardingFlow() {
   const startAsGuest = useBudgetStore((s) => s.startAsGuest);
-  const loadDemoData = useBudgetStore((s) => s.loadDemoData);
   const signInWithGoogle = useBudgetStore((s) => s.signInWithGoogle);
   const signInWithEmail = useBudgetStore((s) => s.signInWithEmail);
   const registerWithEmail = useBudgetStore((s) => s.registerWithEmail);
@@ -126,7 +125,7 @@ export function OnboardingFlow() {
       if (!authEmail.trim()) return;
       const res = await sendPasswordReset(authEmail);
       if (res.ok) {
-        setAuthMessage(firebaseReady ? t("auth.resetSent") : t("onb.authResetSim"));
+        setAuthMessage(t("auth.resetSent"));
       } else {
         setAuthError(res.error);
       }
@@ -256,15 +255,6 @@ export function OnboardingFlow() {
               <Button fullWidth size="lg" onClick={() => setStage("first_time")}>
                 {t("onb.getStarted")}
                 <ArrowRight className="h-4 w-4" />
-              </Button>
-              <Button
-                fullWidth
-                size="lg"
-                variant="success"
-                onClick={() => loadDemoData({ tutorialPreference: "hint" })}
-              >
-                <Sparkles className="h-4 w-4" />
-                {t("onb.tryDemo")}
               </Button>
               <Button fullWidth variant="outline" onClick={() => setStage("auth")}>
                 {t("onb.signIn")}
@@ -541,7 +531,7 @@ export function OnboardingFlow() {
                   {authMessage}
                 </p>
               )}
-              <Button fullWidth type="submit" disabled={authLoading}>
+              <Button fullWidth type="submit" disabled={authLoading || !firebaseReady}>
                 {authLoading
                   ? t("auth.working")
                   : authMode === "login"
@@ -562,7 +552,7 @@ export function OnboardingFlow() {
                 <Button
                   fullWidth
                   variant="outline"
-                  disabled={authLoading}
+                  disabled={authLoading || !firebaseReady}
                   onClick={handleGoogleAuth}
                 >
                   <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -589,8 +579,8 @@ export function OnboardingFlow() {
             )}
 
             {!firebaseReady && (
-              <p className="mt-4 rounded-xl bg-blue-50 dark:bg-blue-500/10 px-3 py-2 text-[11px] text-blue-700 dark:text-blue-300 text-center break-words">
-                {t("auth.localModeHint")}
+              <p className="mt-4 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 text-center break-words">
+                {t("auth.notConfigured")}
               </p>
             )}
 
@@ -773,17 +763,9 @@ export function OnboardingFlow() {
                 </div>
               </div>
 
-              <div className="pt-2 space-y-2.5">
+              <div className="pt-2">
                 <Button fullWidth size="lg" onClick={finishSetup}>
                   {t("onb.setupStartGuest")}
-                </Button>
-                <Button
-                  fullWidth
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => loadDemoData({ tutorialPreference: tutorialPref })}
-                >
-                  {t("onb.setupOrDemo")}
                 </Button>
               </div>
             </div>
