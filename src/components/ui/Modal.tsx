@@ -1,0 +1,99 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { useEffect } from "react";
+import { X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n/useTranslation";
+import { Tooltip } from "@/components/ui/Tooltip";
+
+interface ModalProps {
+  open: boolean;
+  onClose: () => void;
+  title?: string;
+  subtitle?: string;
+  size?: "sm" | "md" | "lg" | "xl";
+  children: ReactNode;
+}
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  subtitle,
+  size = "md",
+  children,
+}: ModalProps) {
+  const { t } = useTranslation();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const widths = {
+    sm: "max-w-md",
+    md: "max-w-lg",
+    lg: "max-w-2xl",
+    xl: "max-w-3xl",
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px] transition-opacity"
+        onClick={onClose}
+      />
+      <div
+        className={cn(
+          "relative z-10 w-full max-h-[92vh] overflow-y-auto overflow-x-hidden rounded-t-[28px] sm:rounded-[28px] border border-[var(--border)] bg-[var(--card)] shadow-2xl",
+          widths[size]
+        )}
+      >
+        {(title || subtitle) && (
+          <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[var(--border)] bg-[var(--card)]/95 px-4 sm:px-6 py-4 backdrop-blur">
+            <div className="min-w-0 flex-1">
+              {title && (
+                <h2 className="font-display text-lg font-semibold leading-snug text-[var(--text)] break-words">
+                  {title}
+                </h2>
+              )}
+              {subtitle && (
+                <p className="text-xs leading-snug text-[var(--muted)] mt-0.5 break-words">
+                  {subtitle}
+                </p>
+              )}
+            </div>
+            <Tooltip text={t("common.close")}>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t("common.close")}
+                title={t("common.close")}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)] cursor-pointer transition-colors"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </Tooltip>
+          </div>
+        )}
+        <div className="p-4 sm:p-6 min-w-0 break-words">{children}</div>
+      </div>
+    </div>
+  );
+}

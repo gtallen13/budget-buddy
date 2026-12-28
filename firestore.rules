@@ -1,0 +1,88 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isSignedIn() && request.auth.uid == resource.data.userId;
+    }
+
+    function isIncomingOwner() {
+      return isSignedIn() && request.auth.uid == request.resource.data.userId;
+    }
+
+    // User profile — strictly owner-only
+    match /users/{userId} {
+      allow read, create, update, delete: if isOwner(userId);
+    }
+
+    // All user-owned financial collections — strictly isolated by userId.
+    // Delete is allowed for the owner so native re-auth account deletion and
+    // expired notification/transaction sync succeed cleanly. Normal app UI
+    // enforces archive-only for categories and paymentMethods.
+    match /categories/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    match /paymentMethods/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    match /budgets/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    match /transactions/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    match /recurringExpenses/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    match /recurringIncome/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    match /notifications/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    match /achievements/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    match /monthlyExchangeRates/{docId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isIncomingOwner();
+      allow update: if isDocOwner() && isIncomingOwner();
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

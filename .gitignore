@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Next.js build output
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment variables & secrets (NEVER commit these!)
+.env
+.env.local
+.env.*.local
+
+# Debug & logs
+*.log
+npm-debug.log*
+
+# Deployment & local tool caches
+.vercel/
+.firebase/
+
+# OS files
+.DS_Store
+Thumbs.db

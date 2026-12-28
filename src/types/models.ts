@@ -1,0 +1,188 @@
+export type Currency = "HNL" | "USD";
+export type Language = "en" | "es";
+export type AuthProviderType = "guest" | "email" | "google" | "apple" | "facebook";
+export type ThemeMode = "light" | "dark";
+export type PaymentMethodType = "cash" | "debit" | "credit";
+export type BudgetStatus = "draft" | "active" | "archived";
+export type TransactionType = "income" | "expense";
+export type NotificationSeverity = "info" | "reminder" | "warning" | "critical";
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  displayName: string;
+  baseCurrency: Currency;
+  language?: Language;
+  authProvider: AuthProviderType;
+  theme: ThemeMode;
+  country?: string;
+  timezone?: string;
+  financialGoals?: string[];
+  onboardingCompleted?: boolean;
+  createdAt: string; // ISO string
+  updatedAt: string; // ISO string
+}
+
+export interface Category {
+  id: string;
+  userId: string;
+  name: string;
+  icon: string;
+  color: string;
+  isSystem?: boolean; // e.g., Unallocated
+  archived: boolean;
+  archivedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentMethod {
+  id: string;
+  userId: string;
+  name: string;
+  type: PaymentMethodType;
+  currency: Currency;
+  archived: boolean;
+  archivedAt?: string;
+  createdAt: string;
+}
+
+export interface BudgetAdjustment {
+  previousAmount: number;
+  newAmount: number;
+  reason?: string;
+  modifiedAt: string;
+}
+
+export interface BudgetAllocation {
+  categoryId: string;
+  plannedAmount: number;
+  currentAmount: number;
+  adjustmentHistory: BudgetAdjustment[];
+}
+
+export interface Budget {
+  id: string; // YYYY-MM-userId
+  userId: string;
+  year: number;
+  month: number; // 1-12
+  status: BudgetStatus;
+  totalIncome: number;
+  totalAllocated: number;
+  totalSpent: number;
+  unallocatedAmount: number;
+  allocations: BudgetAllocation[];
+  activatedAt?: string;
+  archivedAt?: string;
+  createdAt: string;
+}
+
+export interface Transaction {
+  id: string;
+  userId: string;
+  budgetId: string;
+  type: TransactionType;
+  categoryId?: string;
+  paymentMethodId?: string;
+  sourceName?: string;
+  amountOriginal: number;
+  currency: Currency;
+  exchangeRate: number; // usdToHnl snapshot stored on every transaction
+  amountBaseCurrency: number;
+  description?: string;
+  notes?: string;
+  date: string; // YYYY-MM-DD or ISO string
+  recurringExpenseId?: string;
+  recurringIncomeId?: string;
+  recurringConfirmed?: boolean;
+  createdAt: string;
+}
+
+export interface RecurringExpense {
+  id: string;
+  userId: string;
+  name: string;
+  expectedAmount: number;
+  currency: Currency;
+  categoryId: string;
+  paymentMethodId?: string;
+  dueDay?: number; // 1-31
+  active: boolean;
+  createdAt: string;
+}
+
+export interface RecurringIncome {
+  id: string;
+  userId: string;
+  sourceName: string;
+  expectedAmount: number;
+  currency: Currency;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface MonthlyExchangeRate {
+  id: string; // YYYY-MM
+  year: number;
+  month: number;
+  usdToHnl: number;
+  source: string; // "manual" | "snapshot" | "auto"
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string;
+  key?: string; // Stable key for syncing system alerts without overwriting isRead
+  title: string;
+  message: string;
+  severity: NotificationSeverity;
+  isRead: boolean;
+  actionType?: "reallocate" | "budget" | "recurring" | "transactions";
+  actionPayload?: {
+    fromCategoryId?: string;
+    toCategoryId?: string;
+    amount?: number;
+    monthKey?: string;
+  };
+  expiresAt: string; // 14-day retention
+  createdAt: string;
+}
+
+export interface Achievement {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  repeatable: boolean;
+}
+
+export interface AchievementUnlock {
+  id: string;
+  userId: string;
+  achievementId: string;
+  month?: string; // YYYY-MM for repeatable monthly achievements
+  earnedAt: string;
+}
+
+export interface WorkspaceSnapshot {
+  version: number;
+  isDemoData: boolean;
+  user: UserProfile;
+  categories: Category[];
+  paymentMethods: PaymentMethod[];
+  budgets: Budget[];
+  transactions: Transaction[];
+  recurringExpenses: RecurringExpense[];
+  recurringIncome: RecurringIncome[];
+  monthlyExchangeRates: MonthlyExchangeRate[];
+  notifications: NotificationItem[];
+  achievementUnlocks: AchievementUnlock[];
+}
+
+export type QuickAllocateStrategy =
+  | "autofill_savings"
+  | "split_50_30_20"
+  | "distribute_even"
+  | "match_planned";

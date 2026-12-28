@@ -1,0 +1,159 @@
+import type {
+  Achievement,
+  AchievementUnlock,
+  Budget,
+  Category,
+  Transaction,
+} from "@/types/models";
+import { generateId } from "@/lib/utils";
+import { computeBudgetTotals, getMonthTransactions } from "./budgetEngine";
+import { getMonthKey, shiftMonth } from "./currency";
+
+export const ACHIEVEMENT_DEFINITIONS: Achievement[] = [
+  {
+    id: "first_budget",
+    name: "First Budget Created",
+    description: "Build and save your very first monthly budget plan.",
+    icon: "target",
+    color: "#6D28D9",
+    repeatable: false,
+  },
+  {
+    id: "zero_based_pro",
+    name: "Zero-Based Pro",
+    description: "Allocate 100% of your monthly income with zero left unallocated.",
+    icon: "pie-chart",
+    color: "#10B981",
+    repeatable: true,
+  },
+  {
+    id: "under_budget",
+    name: "Stayed Under Budget",
+    description: "Keep total monthly spending under your monthly income.",
+    icon: "shield-check",
+    color: "#3B82F6",
+    repeatable: true,
+  },
+  {
+    id: "streak_7_days",
+    name: "7-Day Tracking Streak",
+    description: "Log income or expenses across 7 different days in a month.",
+    icon: "flame",
+    color: "#F97316",
+    repeatable: true,
+  },
+  {
+    id: "saved_more",
+    name: "Saved More Than Last Month",
+    description: "Save more this month compared to the previous month.",
+    icon: "trending-up",
+    color: "#10B981",
+    repeatable: true,
+  },
+  {
+    id: "recurring_master",
+    name: "Recurring Master",
+    description: "Review and confirm all auto-generated recurring bills this month.",
+    icon: "repeat",
+    color: "#8B5CF6",
+    repeatable: true,
+  },
+  {
+    id: "budget_review_champ",
+    name: "Budget Review Champion",
+    description: "Make thoughtful mid-month adjustments to keep your plan realistic.",
+    icon: "award",
+    color: "#F59E0B",
+    repeatable: true,
+  },
+  {
+    id: "six_months_streak",
+    name: "6 Consecutive Budgets",
+    description: "Create 6 monthly budgets to build a lasting money habit.",
+    icon: "trophy",
+    color: "#EC4899",
+    repeatable: false,
+  },
+];
+
+export function evaluateAchievements(params: {
+  userId: string;
+  budgets: Budget[];
+  transactions: Transaction[];
+  categories: Category[];
+  existingUnlocks: AchievementUnlock[];
+}): AchievementUnlock[] {
+  const { userId, budgets, transactions, categories, existingUnlocks } = params;
+  const nowIso = new Date().toISOString();
+  const unlocks = [...existingUnlocks];
+
+  const hasUnlock = (achievementId: string, month?: string) =>
+    unlocks.some(
+      (u) =>
+        u.achievementId === achievementId &&
+        (month ? u.month === month : true)
+    );
+
+  const unlock = (achievementId: string, month?: string) => {
+    if (hasUnlock(achievementId, month)) return;
+    unlocks.push({
+      id: generateId("ach"),
+      userId,
+      achievementId,
+      month,
+      earnedAt: nowIso,
+    });
+  };
+
+  if (budgets.length >= 1) {
+    unlock("first_budget");
+  }
+
+  if (budgets.length >= 6) {
+    unlock("six_months_streak");
+  }
+
+  for (const budget of budgets) {
+    const monthKey = getMonthKey(budget.year, budget.month);
+    const monthTxs = getMonthTransactions(transactions, budget.id, budget.year, budget.month);
+    const totals = computeBudgetTotals(budget, monthTxs, categories);
+
+    if (totals.totalIncome > 0 && totals.unallocatedAmount === 0) {
+      unlock("zero_based_pro", monthKey);
+    }
+
+    if (totals.totalIncome > 0 && totals.totalSpent > 0 && totals.totalSpent <= totals.totalIncome) {
+      unlock("under_budget", monthKey);
+    }
+
+    const activeDays = new Set(monthTxs.map((t) => t.date.slice(0, 10))).size;
+    if (activeDays >= 7) {
+      unlock("streak_7_days", monthKey);
+    }
+
+    const recurring = monthTxs.filter((t) => t.type === "expense" && Boolean(t.recurringExpenseId));
+    if (recurring.length > 0 && recurring.every((t) => Boolean(t.recurringConfirmed))) {
+      unlock("recurring_master", monthKey);
+    }
+
+    const hasAdjustments = budget.allocations.some((a) => a.adjustmentHistory.length > 0);
+    if (hasAdjustments) {
+      unlock("budget_review_champ", monthKey);
+    }
+
+    // Compare savings against previous month
+    const prev = shiftMonth(budget.year, budget.month, -1);
+    const prevBudget = budgets.find((b) => b.year === prev.year && b.month === prev.month);
+    if (prevBudget) {
+      const prevTxs = getMonthTransactions(transactions, prevBudget.id, prev.year, prev.month);
+      const prevTotals = computeBudgetTotals(prevBudget, prevTxs, categories);
+      const thisSaved = totals.totalIncome - totals.totalSpent;
+      const prevSaved = prevTotals.totalIncome - prevTotals.totalSpent;
+      if (totals.totalIncome > 0 && prevTotals.totalIncome > 0 && thisSaved > prevSaved) {
+        unlock("saved_more", monthKey);
+      }
+    }
+  }
+
+  return unlocks;
+}

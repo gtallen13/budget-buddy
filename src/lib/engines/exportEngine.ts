@@ -1,0 +1,216 @@
+import * as XLSX from "xlsx";
+import type { WorkspaceSnapshot } from "@/types/models";
+import { getMonthKey } from "./currency";
+
+function escapeCsvCell(val: string | number | boolean | undefined | null): string {
+  const str = val === undefined || val === null ? "" : String(val);
+  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function buildTransactionsCsv(snapshot: WorkspaceSnapshot, monthKey?: string): string {
+  const catMap = new Map(snapshot.categories.map((c) => [c.id, c.name]));
+  const pmMap = new Map(snapshot.paymentMethods.map((p) => [p.id, p.name]));
+
+  const rows = snapshot.transactions
+    .filter((t) => (!monthKey ? true : t.date.slice(0, 7) === monthKey))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const header = [
+    "Date",
+    "Type",
+    "Description",
+    "Category",
+    "Payment Method",
+    "Original Amount",
+    "Currency",
+    "Exchange Rate (USD->HNL)",
+    `Amount (${snapshot.user.baseCurrency})`,
+    "Notes",
+  ];
+
+  const lines = [
+    header.join(","),
+    ...rows.map((t) =>
+      [
+        t.date,
+        t.type,
+        t.description ?? t.sourceName ?? "",
+        t.categoryId ? catMap.get(t.categoryId) ?? "" : "",
+        t.paymentMethodId ? pmMap.get(t.paymentMethodId) ?? "" : "",
+        t.amountOriginal,
+        t.currency,
+        t.exchangeRate,
+        t.amountBaseCurrency,
+        t.notes ?? "",
+      ]
+        .map(escapeCsvCell)
+        .join(",")
+    ),
+  ];
+
+  return lines.join("\n");
+}
+
+export function buildJsonBackup(snapshot: WorkspaceSnapshot): string {
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      app: "Budget Buddy V1",
+      user: snapshot.user,
+      budgets: snapshot.budgets,
+      transactions: snapshot.transactions,
+      categories: snapshot.categories,
+      paymentMethods: snapshot.paymentMethods,
+      recurringExpenses: snapshot.recurringExpenses,
+      recurringIncome: snapshot.recurringIncome,
+      monthlyExchangeRates: snapshot.monthlyExchangeRates,
+      achievements: snapshot.achievementUnlocks,
+      notifications: snapshot.notifications,
+    },
+    null,
+    2
+  );
+}
+
+export function buildExcelWorkbook(snapshot: WorkspaceSnapshot): XLSX.WorkBook {
+  const wb = XLSX.utils.book_new();
+  const catMap = new Map(snapshot.categories.map((c) => [c.id, c.name]));
+  const pmMap = new Map(snapshot.paymentMethods.map((p) => [p.id, p.name]));
+
+  const summarySheet = XLSX.utils.json_to_sheet([
+    {
+      "Display Name": snapshot.user.displayName,
+      Email: snapshot.user.email,
+      "Base Currency": snapshot.user.baseCurrency,
+      "Auth Method": snapshot.user.authProvider,
+      "Total Budgets": snapshot.budgets.length,
+      "Total Transactions": snapshot.transactions.length,
+      "Exported At": new Date().toISOString(),
+    },
+  ]);
+  XLSX.utils.book_append_sheet(wb, summarySheet, "Summary");
+
+  const txSheet = XLSX.utils.json_to_sheet(
+    snapshot.transactions.map((t) => ({
+      Date: t.date,
+      Type: t.type,
+      Description: t.description ?? t.sourceName ?? "",
+      Category: t.categoryId ? catMap.get(t.categoryId) ?? "" : "",
+      "Payment Method": t.paymentMethodId ? pmMap.get(t.paymentMethodId) ?? "" : "",
+      "Original Amount": t.amountOriginal,
+      Currency: t.currency,
+      "Exchange Rate": t.exchangeRate,
+      [`Base Amount (${snapshot.user.baseCurrency})`]: t.amountBaseCurrency,
+      Notes: t.notes ?? "",
+    }))
+  );
+  XLSX.utils.book_append_sheet(wb, txSheet, "Transactions");
+
+  const budgetSheet = XLSX.utils.json_to_sheet(
+    snapshot.budgets.map((b) => ({
+      Month: getMonthKey(b.year, b.month),
+      Status: b.status,
+      "Total Income": b.totalIncome,
+      "Total Allocated": b.totalAllocated,
+      "Total Spent": b.totalSpent,
+      Unallocated: b.unallocatedAmount,
+    }))
+  );
+  XLSX.utils.book_append_sheet(wb, budgetSheet, "Budgets");
+
+  const catSheet = XLSX.utils.json_to_sheet(
+    snapshot.categories.map((c) => ({
+      Name: c.name,
+      Color: c.color,
+      Icon: c.icon,
+      Archived: c.archived ? "Yes" : "No",
+    }))
+  );
+  XLSX.utils.book_append_sheet(wb, catSheet, "Categories");
+
+  const pmSheet = XLSX.utils.json_to_sheet(
+    snapshot.paymentMethods.map((p) => ({
+      Name: p.name,
+      Type: p.type,
+      Currency: p.currency,
+      Archived: p.archived ? "Yes" : "No",
+    }))
+  );
+  XLSX.utils.book_append_sheet(wb, pmSheet, "Payment Methods");
+
+  const recurringSheet = XLSX.utils.json_to_sheet([
+    ...snapshot.recurringExpenses.map((r) => ({
+      Kind: "Expense",
+      Name: r.name,
+      Amount: r.expectedAmount,
+      Currency: r.currency,
+      Category: catMap.get(r.categoryId) ?? "",
+      "Due Day": r.dueDay ?? 1,
+      Active: r.active ? "Yes" : "No",
+    })),
+    ...snapshot.recurringIncome.map((r) => ({
+      Kind: "Income",
+      Name: r.sourceName,
+      Amount: r.expectedAmount,
+      Currency: r.currency,
+      Category: "Income",
+      "Due Day": 1,
+      Active: r.active ? "Yes" : "No",
+    })),
+  ]);
+  XLSX.utils.book_append_sheet(wb, recurringSheet, "Recurring");
+
+  const achSheet = XLSX.utils.json_to_sheet(
+    snapshot.achievementUnlocks.map((a) => ({
+      Achievement: a.achievementId,
+      Month: a.month ?? "One-time",
+      "Earned At": a.earnedAt,
+    }))
+  );
+  XLSX.utils.book_append_sheet(wb, achSheet, "Achievements");
+
+  const notifSheet = XLSX.utils.json_to_sheet(
+    snapshot.notifications.map((n) => ({
+      Severity: n.severity,
+      Title: n.title,
+      Message: n.message,
+      Read: n.isRead ? "Yes" : "No",
+      "Created At": n.createdAt,
+    }))
+  );
+  XLSX.utils.book_append_sheet(wb, notifSheet, "Notifications");
+
+  return wb;
+}
+
+function triggerDownload(content: BlobPart, filename: string, mimeType: string) {
+  if (typeof window === "undefined") return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadCSV(snapshot: WorkspaceSnapshot, monthKey?: string) {
+  const csv = buildTransactionsCsv(snapshot, monthKey);
+  const suffix = monthKey ? `-${monthKey}` : "-all";
+  triggerDownload(csv, `budget-buddy-transactions${suffix}.csv`, "text/csv;charset=utf-8;");
+}
+
+export function downloadJSON(snapshot: WorkspaceSnapshot) {
+  const json = buildJsonBackup(snapshot);
+  triggerDownload(json, "budget-buddy-backup.json", "application/json;charset=utf-8;");
+}
+
+export function downloadExcel(snapshot: WorkspaceSnapshot) {
+  const wb = buildExcelWorkbook(snapshot);
+  XLSX.writeFile(wb, "budget-buddy-report.xlsx");
+}
