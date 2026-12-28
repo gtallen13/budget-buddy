@@ -23,6 +23,8 @@ const USER_COLLECTIONS = [
   "notifications",
   "achievements",
   "monthlyExchangeRates",
+  "debts",
+  "debtPayments",
 ] as const;
 
 type UserCollectionName = (typeof USER_COLLECTIONS)[number];
@@ -50,6 +52,29 @@ export function stripUndefined<T>(value: T): T {
   return value;
 }
 
+export function docIdForCollection(
+  name: UserCollectionName,
+  uid: string,
+  itemId: string
+): string {
+  return name === "budgets" ? itemId : `${uid}_${itemId}`;
+}
+
+export function dedupeById<T extends { id: string }>(
+  uid: string,
+  rows: { id: string; data: T }[]
+): T[] {
+  const map = new Map<string, { docId: string; data: T }>();
+  for (const row of rows) {
+    const preferredDocId = `${uid}_${row.data.id}`;
+    const existing = map.get(row.data.id);
+    if (!existing || row.id === preferredDocId) {
+      map.set(row.data.id, { docId: row.id, data: row.data });
+    }
+  }
+  return Array.from(map.values()).map((entry) => entry.data);
+}
+
 /**
  * Re-keys a local guest/demo workspace to a real Firebase Auth UID so
  * 100% of existing data migrates seamlessly when upgrading or signing in.
@@ -66,11 +91,15 @@ export function rekeyWorkspaceUserId(
     return { ...b, id: nextId, userId: newUid };
   });
 
-  const transactions = ws.transactions.map((t) => ({
-    ...t,
-    userId: newUid,
-    budgetId: budgetIdMap.get(t.budgetId) ?? t.budgetId,
-  }));
+  const transactions = ws.transactions.map((t) => {
+    const mapped = budgetIdMap.get(t.budgetId);
+    if (mapped) return { ...t, userId: newUid, budgetId: mapped };
+    const monthPrefix = t.date.slice(0, 7);
+    const fallbackBudgetId = /^\d{4}-\d{2}$/.test(monthPrefix)
+      ? `${monthPrefix}-${newUid}`
+      : `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${newUid}`;
+    return { ...t, userId: newUid, budgetId: fallbackBudgetId };
+  });
 
   return {
     ...ws,
@@ -91,6 +120,13 @@ export function rekeyWorkspaceUserId(
     recurringIncome: ws.recurringIncome.map((r) => ({ ...r, userId: newUid })),
     notifications: ws.notifications.map((n) => ({ ...n, userId: newUid })),
     achievementUnlocks: ws.achievementUnlocks.map((a) => ({ ...a, userId: newUid })),
+    debts: (ws.debts ?? []).map((d) => ({ ...d, userId: newUid })),
+    debtPayments: (ws.debtPayments ?? []).map((p) => ({ ...p, userId: newUid })),
+    debtPlan: ws.debtPlan ?? {
+      extraMonthlyPayment: 0,
+      cushionTipDismissed: false,
+      updatedAt: new Date().toISOString(),
+    },
   };
 }
 
@@ -118,7 +154,8 @@ async function commitChunked(db: Firestore, ops: PendingOp[]): Promise<void> {
  * - Strict owner-only reads/writes scoped to `request.auth.uid`
  * - `stripUndefined()` sanitization
  * - Chunked batches (<= 400 ops per commit)
- * - Diff-based deletions (deleted items are removed in Firestore, no zombies)
+ * - UID-prefixed doc IDs across all non-budget collections (seamless migration from legacy un-prefixed docs)
+ * - Diff-based deletions (deleted items and legacy un-prefixed duplicates are removed in Firestore)
  * - Complete local-first fallback when NEXT_PUBLIC_FIREBASE_* keys are unset
  */
 export class FirebaseRepository implements DataRepository {
@@ -172,6 +209,8 @@ export class FirebaseRepository implements DataRepository {
         notifications,
         achievements,
         rates,
+        debts,
+        debtPayments,
       ] = await Promise.all([
         getDoc(doc(services.db, "users", uid)),
         fetchUserCol<WorkspaceSnapshot["categories"][number]>("categories"),
@@ -183,6 +222,8 @@ export class FirebaseRepository implements DataRepository {
         fetchUserCol<WorkspaceSnapshot["notifications"][number]>("notifications"),
         fetchUserCol<WorkspaceSnapshot["achievementUnlocks"][number]>("achievements"),
         fetchUserCol<WorkspaceSnapshot["monthlyExchangeRates"][number]>("monthlyExchangeRates"),
+        fetchUserCol<WorkspaceSnapshot["debts"][number]>("debts"),
+        fetchUserCol<WorkspaceSnapshot["debtPayments"][number]>("debtPayments"),
       ]);
 
       if (!userDocSnap.exists()) {
@@ -200,21 +241,30 @@ export class FirebaseRepository implements DataRepository {
         notifications: notifications.map((x) => x.id),
         achievements: achievements.map((x) => x.id),
         monthlyExchangeRates: rates.map((x) => x.id),
+        debts: debts.map((x) => x.id),
+        debtPayments: debtPayments.map((x) => x.id),
       });
 
       const snapshot: WorkspaceSnapshot = {
-        version: 2,
+        version: 3,
         isDemoData: false,
         user: { ...user, id: uid },
-        categories: categories.map((x) => x.data),
-        paymentMethods: paymentMethods.map((x) => x.data),
+        categories: dedupeById(uid, categories),
+        paymentMethods: dedupeById(uid, paymentMethods),
         budgets: budgets.map((x) => x.data),
-        transactions: transactions.map((x) => x.data),
-        recurringExpenses: recurringExpenses.map((x) => x.data),
-        recurringIncome: recurringIncome.map((x) => x.data),
-        notifications: notifications.map((x) => x.data),
-        achievementUnlocks: achievements.map((x) => x.data),
-        monthlyExchangeRates: rates.map((x) => x.data),
+        transactions: dedupeById(uid, transactions),
+        recurringExpenses: dedupeById(uid, recurringExpenses),
+        recurringIncome: dedupeById(uid, recurringIncome),
+        notifications: dedupeById(uid, notifications),
+        achievementUnlocks: dedupeById(uid, achievements),
+        monthlyExchangeRates: dedupeById(uid, rates),
+        debts: dedupeById(uid, debts),
+        debtPayments: dedupeById(uid, debtPayments),
+        debtPlan: user.debtPlan ?? {
+          extraMonthlyPayment: 0,
+          cushionTipDismissed: false,
+          updatedAt: user.updatedAt ?? new Date().toISOString(),
+        },
       };
 
       await localRepository.save(snapshot);
@@ -241,11 +291,15 @@ export class FirebaseRepository implements DataRepository {
       ops.push({
         kind: "set",
         ref: doc(services.db, "users", uid),
-        data: stripUndefined({ ...snapshot.user, id: uid }) as unknown as Record<string, unknown>,
+        data: stripUndefined({
+          ...snapshot.user,
+          id: uid,
+          debtPlan: snapshot.debtPlan,
+        }) as unknown as Record<string, unknown>,
       });
 
       const docIdFor = (name: UserCollectionName, itemId: string) =>
-        name === "monthlyExchangeRates" ? `${uid}_${itemId}` : itemId;
+        docIdForCollection(name, uid, itemId);
 
       const collectionMap: Record<UserCollectionName, { id: string }[]> = {
         categories: snapshot.categories,
@@ -257,6 +311,8 @@ export class FirebaseRepository implements DataRepository {
         notifications: snapshot.notifications,
         achievements: snapshot.achievementUnlocks,
         monthlyExchangeRates: snapshot.monthlyExchangeRates,
+        debts: snapshot.debts ?? [],
+        debtPayments: snapshot.debtPayments ?? [],
       };
 
       const nextIdsRecord: Record<UserCollectionName, string[]> = {
@@ -269,6 +325,8 @@ export class FirebaseRepository implements DataRepository {
         notifications: [],
         achievements: [],
         monthlyExchangeRates: [],
+        debts: [],
+        debtPayments: [],
       };
 
       const canDiffDelete = this.syncedUid === uid;

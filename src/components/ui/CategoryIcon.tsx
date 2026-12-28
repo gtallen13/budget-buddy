@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  Snowflake,
   Tag,
   Target,
   TrendingUp,
@@ -62,6 +63,7 @@ export const ICON_MAP: Record<string, LucideIcon> = {
   repeat: Repeat,
   award: Award,
   trophy: Trophy,
+  snowflake: Snowflake,
 };
 
 export const CATEGORY_ICON_CHOICES = [

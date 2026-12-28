@@ -3,11 +3,14 @@ import type {
   AchievementUnlock,
   Budget,
   Category,
+  Debt,
+  DebtPayment,
   Transaction,
 } from "@/types/models";
 import { generateId } from "@/lib/utils";
 import { computeBudgetTotals, getMonthTransactions } from "./budgetEngine";
 import { getMonthKey, shiftMonth } from "./currency";
+import { isMortgageDebt } from "./debtEngine";
 
 export const ACHIEVEMENT_DEFINITIONS: Achievement[] = [
   {
@@ -74,6 +77,30 @@ export const ACHIEVEMENT_DEFINITIONS: Achievement[] = [
     color: "#EC4899",
     repeatable: false,
   },
+  {
+    id: "debt_plan_started",
+    name: "Snowball Started",
+    description: "Add your first debt and build your personalized payoff snowball.",
+    icon: "snowflake",
+    color: "#6D28D9",
+    repeatable: false,
+  },
+  {
+    id: "first_debt_crushed",
+    name: "First Debt Crushed",
+    description: "Completely pay off your first debt and roll its payment forward.",
+    icon: "zap",
+    color: "#10B981",
+    repeatable: false,
+  },
+  {
+    id: "debt_free_champion",
+    name: "Consumer Debt-Free",
+    description: "Pay off every single consumer debt in your Debt Snowball plan.",
+    icon: "trophy",
+    color: "#10B981",
+    repeatable: false,
+  },
 ];
 
 export function evaluateAchievements(params: {
@@ -82,8 +109,18 @@ export function evaluateAchievements(params: {
   transactions: Transaction[];
   categories: Category[];
   existingUnlocks: AchievementUnlock[];
+  debts?: Debt[];
+  debtPayments?: DebtPayment[];
 }): AchievementUnlock[] {
-  const { userId, budgets, transactions, categories, existingUnlocks } = params;
+  const {
+    userId,
+    budgets,
+    transactions,
+    categories,
+    existingUnlocks,
+    debts = [],
+    debtPayments = [],
+  } = params;
   const nowIso = new Date().toISOString();
   const unlocks = [...existingUnlocks];
 
@@ -111,6 +148,23 @@ export function evaluateAchievements(params: {
 
   if (budgets.length >= 6) {
     unlock("six_months_streak");
+  }
+
+  if (debts.length >= 1) {
+    unlock("debt_plan_started");
+  }
+
+  const paidOffDebts = debts.filter((d) => d.status === "paid_off" || d.currentBalance <= 0.005);
+  if (paidOffDebts.length >= 1 || debtPayments.some((p) => p.balanceAfter <= 0.005)) {
+    unlock("first_debt_crushed");
+  }
+
+  const consumerDebts = debts.filter((d) => !isMortgageDebt(d));
+  if (
+    consumerDebts.length >= 1 &&
+    consumerDebts.every((d) => d.status === "paid_off" || d.currentBalance <= 0.005)
+  ) {
+    unlock("debt_free_champion");
   }
 
   for (const budget of budgets) {

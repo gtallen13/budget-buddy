@@ -69,6 +69,9 @@ export function buildJsonBackup(snapshot: WorkspaceSnapshot): string {
       monthlyExchangeRates: snapshot.monthlyExchangeRates,
       achievements: snapshot.achievementUnlocks,
       notifications: snapshot.notifications,
+      debts: snapshot.debts ?? [],
+      debtPayments: snapshot.debtPayments ?? [],
+      debtPlan: snapshot.debtPlan,
     },
     null,
     2
@@ -79,6 +82,7 @@ export function buildExcelWorkbook(snapshot: WorkspaceSnapshot): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
   const catMap = new Map(snapshot.categories.map((c) => [c.id, c.name]));
   const pmMap = new Map(snapshot.paymentMethods.map((p) => [p.id, p.name]));
+  const debtMap = new Map((snapshot.debts ?? []).map((d) => [d.id, d.name]));
 
   const summarySheet = XLSX.utils.json_to_sheet([
     {
@@ -88,6 +92,7 @@ export function buildExcelWorkbook(snapshot: WorkspaceSnapshot): XLSX.WorkBook {
       "Auth Method": snapshot.user.authProvider,
       "Total Budgets": snapshot.budgets.length,
       "Total Transactions": snapshot.transactions.length,
+      "Total Debts": (snapshot.debts ?? []).length,
       "Exported At": new Date().toISOString(),
     },
   ]);
@@ -182,6 +187,38 @@ export function buildExcelWorkbook(snapshot: WorkspaceSnapshot): XLSX.WorkBook {
     }))
   );
   XLSX.utils.book_append_sheet(wb, notifSheet, "Notifications");
+
+  const debtsSheet = XLSX.utils.json_to_sheet(
+    (snapshot.debts ?? []).map((d) => ({
+      Name: d.name,
+      Type: d.type,
+      Status: d.status,
+      Currency: d.currency,
+      "Original Balance": d.originalBalance,
+      "Current Balance": d.currentBalance,
+      "APR (%)": d.apr,
+      "Minimum Payment": d.minimumPayment,
+      "Due Day": d.dueDay ?? "",
+      Notes: d.notes ?? "",
+    }))
+  );
+  XLSX.utils.book_append_sheet(wb, debtsSheet, "Debts");
+
+  const debtPaymentsSheet = XLSX.utils.json_to_sheet(
+    (snapshot.debtPayments ?? []).map((p) => ({
+      Date: p.date,
+      Debt: debtMap.get(p.debtId) ?? p.debtId,
+      "Original Amount": p.amountOriginal,
+      Currency: p.currency,
+      "Applied to Debt": p.amountAppliedToDebt,
+      [`Base Amount (${snapshot.user.baseCurrency})`]: p.amountBaseCurrency,
+      "Balance Before": p.balanceBefore,
+      "Balance After": p.balanceAfter,
+      "Linked Tx ID": p.linkedTransactionId ?? "",
+      Notes: p.notes ?? "",
+    }))
+  );
+  XLSX.utils.book_append_sheet(wb, debtPaymentsSheet, "Debt Payments");
 
   return wb;
 }

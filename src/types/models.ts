@@ -7,6 +7,57 @@ export type BudgetStatus = "draft" | "active" | "archived";
 export type TransactionType = "income" | "expense";
 export type NotificationSeverity = "info" | "reminder" | "warning" | "critical";
 
+export type DebtType =
+  | "credit_card"
+  | "personal_loan"
+  | "auto_loan"
+  | "student_loan"
+  | "medical"
+  | "mortgage"
+  | "other";
+export type DebtStatus = "active" | "paid_off";
+
+export interface DebtPlanSettings {
+  extraMonthlyPayment: number; // In user's baseCurrency
+  cushionTipDismissed?: boolean;
+  updatedAt: string;
+}
+
+export interface Debt {
+  id: string;
+  userId: string;
+  name: string;
+  type: DebtType;
+  currency: Currency;
+  originalBalance: number;
+  currentBalance: number;
+  apr: number; // Annual percentage rate (0-200)
+  minimumPayment: number;
+  dueDay?: number; // 1-31
+  status: DebtStatus;
+  notes?: string;
+  paidOffAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DebtPayment {
+  id: string;
+  userId: string;
+  debtId: string;
+  amountOriginal: number;
+  currency: Currency;
+  exchangeRate: number; // usdToHnl snapshot
+  amountBaseCurrency: number;
+  amountAppliedToDebt: number; // Converted to debt.currency
+  balanceBefore: number;
+  balanceAfter: number;
+  date: string; // YYYY-MM-DD
+  linkedTransactionId?: string;
+  notes?: string;
+  createdAt: string;
+}
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -19,6 +70,7 @@ export interface UserProfile {
   timezone?: string;
   financialGoals?: string[];
   onboardingCompleted?: boolean;
+  debtPlan?: DebtPlanSettings;
   createdAt: string; // ISO string
   updatedAt: string; // ISO string
 }
@@ -95,6 +147,8 @@ export interface Transaction {
   recurringExpenseId?: string;
   recurringIncomeId?: string;
   recurringConfirmed?: boolean;
+  debtId?: string;
+  debtPaymentId?: string;
   createdAt: string;
 }
 
@@ -138,7 +192,7 @@ export interface NotificationItem {
   message: string;
   severity: NotificationSeverity;
   isRead: boolean;
-  actionType?: "reallocate" | "budget" | "recurring" | "transactions";
+  actionType?: "reallocate" | "budget" | "recurring" | "transactions" | "debt";
   actionPayload?: {
     fromCategoryId?: string;
     toCategoryId?: string;
@@ -179,6 +233,9 @@ export interface WorkspaceSnapshot {
   monthlyExchangeRates: MonthlyExchangeRate[];
   notifications: NotificationItem[];
   achievementUnlocks: AchievementUnlock[];
+  debts: Debt[];
+  debtPayments: DebtPayment[];
+  debtPlan: DebtPlanSettings;
 }
 
 export type QuickAllocateStrategy =

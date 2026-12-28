@@ -9,10 +9,12 @@ import {
   CalendarClock,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Info,
   PieChart,
   Plus,
+  Snowflake,
   Sparkles,
   TrendingUp,
 } from "lucide-react";
@@ -31,7 +33,13 @@ import {
   getMonthTransactions,
 } from "@/lib/engines/budgetEngine";
 import { calculateBudgetHealthScore } from "@/lib/engines/healthScoreEngine";
-import { formatCurrency, formatMonthLabel } from "@/lib/engines/currency";
+import { isMortgageDebt, simulateSnowballPlan } from "@/lib/engines/debtEngine";
+import {
+  formatCurrency,
+  formatMonthLabel,
+  formatShortMonthLabel,
+  getExchangeRateForMonth,
+} from "@/lib/engines/currency";
 import { formatShortDate, cn } from "@/lib/utils";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -82,6 +90,26 @@ export default function DashboardPage() {
     language
   );
   const suggestions = detectOverspendingSuggestions(activeBudget, totals, workspace.categories);
+
+  const activeRate = getExchangeRateForMonth(
+    workspace.monthlyExchangeRates,
+    activeYear,
+    activeMonth
+  );
+  const allDebts = workspace.debts ?? [];
+  const activeDebts = allDebts.filter((d) => d.status === "active" && d.currentBalance > 0.005);
+  const activeMortgages = activeDebts.filter((d) => isMortgageDebt(d));
+  const snowball =
+    activeDebts.length > 0
+      ? simulateSnowballPlan({
+          debts: allDebts,
+          extraMonthlyPayment: workspace.debtPlan?.extraMonthlyPayment ?? 0,
+          baseCurrency,
+          usdToHnl: activeRate,
+          startYear: activeYear,
+          startMonth: activeMonth,
+        })
+      : null;
 
   const catMap = new Map(workspace.categories.map((c) => [c.id, c]));
   const pmMap = new Map(workspace.paymentMethods.map((p) => [p.id, p]));
@@ -374,6 +402,62 @@ export default function DashboardPage() {
           </Tooltip>
         </Card>
       </div>
+
+      {snowball && activeDebts.length > 0 && (
+        <Tooltip text={t("btip.debtSnowball")} className="w-full block">
+          <Link href="/debt" className="block group">
+            <Card className="flex items-center gap-3.5 transition-all hover:border-[#6D28D9]/50 hover:shadow-md">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-100 to-purple-100 dark:from-emerald-500/20 dark:to-purple-500/20 text-[#10B981]">
+                <Snowflake className="h-6 w-6" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-display text-sm sm:text-base font-bold text-[var(--text)] group-hover:text-[#6D28D9] dark:group-hover:text-purple-300 transition-colors">
+                  {t("nav.debtSnowball")}
+                </p>
+                <p className="text-xs text-[var(--muted)] truncate tabular-nums">
+                  {snowball.focusTarget
+                    ? t("debt.homeCardSubtitle", {
+                        name: snowball.focusTarget.debt.name,
+                        balance: formatCurrency(
+                          snowball.focusTarget.debt.currentBalance,
+                          snowball.focusTarget.debt.currency
+                        ),
+                      })
+                    : activeMortgages[0]
+                      ? t("debt.homeCardMortgageSubtitle", {
+                          balance: formatCurrency(
+                            activeMortgages[0].currentBalance,
+                            activeMortgages[0].currency
+                          ),
+                        })
+                      : t("debt.heroAllFree")}
+                </p>
+                {snowball.focusTarget && (
+                  <div className="pt-0.5">
+                    {snowball.stalled ? (
+                      <Badge variant="amber">{t("debt.homeCardStalled")}</Badge>
+                    ) : (
+                      snowball.debtFreeYear &&
+                      snowball.debtFreeMonth && (
+                        <Badge variant="green">
+                          {t("debt.homeCardDebtFree", {
+                            date: formatShortMonthLabel(
+                              snowball.debtFreeYear,
+                              snowball.debtFreeMonth,
+                              language
+                            ),
+                          })}
+                        </Badge>
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] group-hover:translate-x-0.5 transition-transform" />
+            </Card>
+          </Link>
+        </Tooltip>
+      )}
 
       <div className="grid grid-cols-4 gap-3 sm:gap-4">
         <Tooltip text={t("btip.quickExpense")} className="w-full">

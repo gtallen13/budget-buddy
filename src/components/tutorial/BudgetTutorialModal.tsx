@@ -7,8 +7,10 @@ import {
   BarChart3,
   CheckCircle2,
   Home,
+  LayoutGrid,
   List,
   PieChart,
+  Snowflake,
   User,
   X,
 } from "lucide-react";
@@ -60,6 +62,22 @@ const TOUR_STEPS: TourStepConfig[] = [
     screenIcon: List,
     titleKey: "tut.step4Title",
     bodyKey: "tut.step4Body",
+  },
+  {
+    route: "/tools",
+    target: "tools-hub",
+    screenKey: "nav.tools",
+    screenIcon: LayoutGrid,
+    titleKey: "tut.stepToolsTitle",
+    bodyKey: "tut.stepToolsBody",
+  },
+  {
+    route: "/debt",
+    target: "debt-section",
+    screenKey: "nav.debtSnowball",
+    screenIcon: Snowflake,
+    titleKey: "tut.stepDebtTitle",
+    bodyKey: "tut.stepDebtBody",
   },
   {
     route: "/reports",

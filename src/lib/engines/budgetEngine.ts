@@ -605,7 +605,7 @@ export function recordAllocationAdjustment(
           reason: reason || "Manual adjustment",
           modifiedAt: now,
         },
-      ],
+      ].slice(-50),
     };
   });
 }

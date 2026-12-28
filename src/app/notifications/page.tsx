@@ -134,7 +134,9 @@ export default function NotificationsPage() {
                 ? "/profile/recurring-expenses"
                 : item.actionType === "transactions"
                   ? "/transactions"
-                  : "/budget";
+                  : item.actionType === "debt"
+                    ? "/debt"
+                    : "/budget";
 
             return (
               <Card

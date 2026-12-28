@@ -148,7 +148,7 @@ export function createFreshGuestWorkspace(params: {
   });
 
   return {
-    version: 2,
+    version: 3,
     isDemoData: false,
     user,
     categories,
@@ -160,6 +160,13 @@ export function createFreshGuestWorkspace(params: {
     monthlyExchangeRates,
     notifications,
     achievementUnlocks,
+    debts: [],
+    debtPayments: [],
+    debtPlan: {
+      extraMonthlyPayment: 0,
+      cushionTipDismissed: false,
+      updatedAt: now,
+    },
   };
 }
 
@@ -558,7 +565,7 @@ export function createDemoWorkspace(): WorkspaceSnapshot {
   });
 
   return {
-    version: 2,
+    version: 3,
     isDemoData: true,
     user,
     categories,
@@ -570,5 +577,12 @@ export function createDemoWorkspace(): WorkspaceSnapshot {
     monthlyExchangeRates,
     notifications,
     achievementUnlocks,
+    debts: [],
+    debtPayments: [],
+    debtPlan: {
+      extraMonthlyPayment: 0,
+      cushionTipDismissed: false,
+      updatedAt: now,
+    },
   };
 }

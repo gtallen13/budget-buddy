@@ -6,6 +6,8 @@ import type {
   BudgetAllocation,
   Category,
   Currency,
+  Debt,
+  DebtType,
   Language,
   PaymentMethod,
   PaymentMethodType,
@@ -235,6 +237,48 @@ interface BudgetStoreState {
   markNotificationRead: (id: string) => Promise<void>;
   markNotificationUnread: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+
+  // Debt Snowball & Mortgages
+  addDebt: (input: {
+    name: string;
+    type: DebtType;
+    currency: Currency;
+    originalBalance: number;
+    currentBalance: number;
+    apr: number;
+    minimumPayment: number;
+    dueDay?: number;
+    notes?: string;
+  }) => Promise<Debt | null>;
+  updateDebt: (
+    id: string,
+    patch: Partial<{
+      name: string;
+      type: DebtType;
+      currency: Currency;
+      originalBalance: number;
+      currentBalance: number;
+      apr: number;
+      minimumPayment: number;
+      dueDay?: number;
+      notes?: string;
+    }>
+  ) => Promise<void>;
+  deleteDebt: (id: string) => Promise<void>;
+  logDebtPayment: (input: {
+    debtId: string;
+    amountOriginal: number;
+    currency: Currency;
+    date: string;
+    linkToBudget: boolean;
+    categoryId?: string;
+    paymentMethodId?: string;
+    notes?: string;
+    descriptionPrefix?: string;
+  }) => Promise<void>;
+  deleteDebtPayment: (paymentId: string) => Promise<void>;
+  setDebtExtraMonthlyPayment: (amount: number) => Promise<void>;
+  dismissDebtCushionTip: () => Promise<void>;
 }
 
 const GENERIC_USER_NAMES = new Set(["", "friend", "amigo", "google user"]);
@@ -295,6 +339,14 @@ function finalizeWorkspace(
     null;
 
   const refDate = ws.isDemoData ? new Date(2026, 6, 14, 12, 0, 0) : new Date();
+  const debts = ws.debts ?? [];
+  const debtPayments = ws.debtPayments ?? [];
+  const debtPlan = ws.debtPlan ?? {
+    extraMonthlyPayment: 0,
+    cushionTipDismissed: false,
+    updatedAt: ws.user.updatedAt || new Date().toISOString(),
+  };
+
   const notifications = syncNotifications({
     userId: ws.user.id,
     existing: ws.notifications,
@@ -302,6 +354,8 @@ function finalizeWorkspace(
     allTransactions: ws.transactions,
     categories,
     baseCurrency: ws.user.baseCurrency,
+    debts,
+    debtPayments,
     now: refDate,
     lang,
   });
@@ -312,6 +366,8 @@ function finalizeWorkspace(
     transactions: ws.transactions,
     categories,
     existingUnlocks: ws.achievementUnlocks,
+    debts,
+    debtPayments,
   });
 
   return {
@@ -320,57 +376,78 @@ function finalizeWorkspace(
     budgets,
     notifications,
     achievementUnlocks,
+    debts,
+    debtPayments,
+    debtPlan,
     user: {
       ...ws.user,
       language: lang,
+      debtPlan,
       updatedAt: new Date().toISOString(),
     },
   };
 }
 
 function migrateWorkspace(ws: WorkspaceSnapshot): { ws: WorkspaceSnapshot; migrated: boolean } {
-  if ((ws.version ?? 1) >= 2) {
-    return { ws, migrated: false };
-  }
+  let nextWs = ws;
+  let migrated = false;
   const now = new Date().toISOString();
-  const userId = ws.user.id;
-  const existingNames = new Set(ws.categories.map((c) => c.name.trim().toLowerCase()));
-  const additions: Category[] = [];
 
-  if (!existingNames.has("loans")) {
-    additions.push({
-      id: `cat_loans_${userId}`,
-      userId,
-      name: "Loans",
-      icon: "landmark",
-      color: "#0EA5E9",
-      archived: false,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+  if ((nextWs.version ?? 1) < 2) {
+    const userId = nextWs.user.id;
+    const existingNames = new Set(nextWs.categories.map((c) => c.name.trim().toLowerCase()));
+    const additions: Category[] = [];
 
-  if (!existingNames.has("credit cards")) {
-    additions.push({
-      id: `cat_credit_cards_${userId}`,
-      userId,
-      name: "Credit Cards",
-      icon: "credit-card",
-      color: "#E11D48",
-      archived: false,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+    if (!existingNames.has("loans")) {
+      additions.push({
+        id: `cat_loans_${userId}`,
+        userId,
+        name: "Loans",
+        icon: "landmark",
+        color: "#0EA5E9",
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
 
-  return {
-    ws: {
-      ...ws,
+    if (!existingNames.has("credit cards")) {
+      additions.push({
+        id: `cat_credit_cards_${userId}`,
+        userId,
+        name: "Credit Cards",
+        icon: "credit-card",
+        color: "#E11D48",
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    nextWs = {
+      ...nextWs,
       version: 2,
-      categories: [...ws.categories, ...additions],
-    },
-    migrated: true,
-  };
+      categories: [...nextWs.categories, ...additions],
+    };
+    migrated = true;
+  }
+
+  if ((nextWs.version ?? 1) < 3 || !nextWs.debts || !nextWs.debtPayments || !nextWs.debtPlan) {
+    nextWs = {
+      ...nextWs,
+      version: 3,
+      debts: nextWs.debts ?? [],
+      debtPayments: nextWs.debtPayments ?? [],
+      debtPlan: nextWs.debtPlan ?? nextWs.user.debtPlan ?? {
+        extraMonthlyPayment: 0,
+        cushionTipDismissed: false,
+        updatedAt: now,
+      },
+    };
+    migrated = true;
+  }
+
+  return { ws: nextWs, migrated };
 }
 
 function readStoredLanguage(): Language {
@@ -870,9 +947,20 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       const currencyChanged =
         patch.baseCurrency && patch.baseCurrency !== ws.user.baseCurrency;
       let transactions = ws.transactions;
+      let debtPayments = ws.debtPayments ?? [];
+      let debtPlan = ws.debtPlan ?? {
+        extraMonthlyPayment: 0,
+        cushionTipDismissed: false,
+        updatedAt: new Date().toISOString(),
+      };
 
       if (currencyChanged && patch.baseCurrency) {
         const nextCur = patch.baseCurrency;
+        const activeRate = getExchangeRateForMonth(
+          ws.monthlyExchangeRates,
+          get().activeYear,
+          get().activeMonth
+        );
         transactions = ws.transactions.map((t) => ({
           ...t,
           amountBaseCurrency: convertCurrency(
@@ -882,15 +970,37 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
             t.exchangeRate || DEFAULT_USD_TO_HNL
           ),
         }));
+        debtPayments = debtPayments.map((p) => ({
+          ...p,
+          amountBaseCurrency: convertCurrency(
+            p.amountOriginal,
+            p.currency,
+            nextCur,
+            p.exchangeRate || DEFAULT_USD_TO_HNL
+          ),
+        }));
+        debtPlan = {
+          ...debtPlan,
+          extraMonthlyPayment: convertCurrency(
+            debtPlan.extraMonthlyPayment,
+            ws.user.baseCurrency,
+            nextCur,
+            activeRate
+          ),
+          updatedAt: new Date().toISOString(),
+        };
       }
 
       await persist(
         {
           ...ws,
           transactions,
+          debtPayments,
+          debtPlan,
           user: {
             ...ws.user,
             ...patch,
+            debtPlan,
           },
         },
         patch.language ?? get().language
@@ -1239,9 +1349,16 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     deleteTransaction: async (txId) => {
       const ws = get().workspace;
       if (!ws) return;
+      const target = ws.transactions.find((tx) => tx.id === txId);
+      const debtPayments = target?.debtPaymentId
+        ? (ws.debtPayments ?? []).map((p) =>
+            p.id === target.debtPaymentId ? { ...p, linkedTransactionId: undefined } : p
+          )
+        : ws.debtPayments ?? [];
       await persist({
         ...ws,
         transactions: ws.transactions.filter((tx) => tx.id !== txId),
+        debtPayments,
       });
     },
 
@@ -1517,6 +1634,273 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       const notifications = ws.notifications.map((n) => ({ ...n, isRead: true }));
       set({ workspace: { ...ws, notifications } });
       await getRepository().save({ ...ws, notifications });
+    },
+
+    addDebt: async (input) => {
+      const ws = get().workspace;
+      if (!ws) return null;
+      const now = new Date().toISOString();
+      const currentBalance = round2(Math.max(0, input.currentBalance));
+      const originalBalance = round2(
+        Math.max(currentBalance, input.originalBalance > 0 ? input.originalBalance : currentBalance)
+      );
+      const isPaidOff = currentBalance <= 0.005;
+      const next: Debt = {
+        id: generateId("debt"),
+        userId: ws.user.id,
+        name: input.name.trim(),
+        type: input.type,
+        currency: input.currency,
+        originalBalance,
+        currentBalance,
+        apr: round2(Math.min(200, Math.max(0, input.apr))),
+        minimumPayment: round2(Math.max(0, input.minimumPayment)),
+        dueDay: input.dueDay ? Math.min(31, Math.max(1, Math.round(input.dueDay))) : undefined,
+        status: isPaidOff ? "paid_off" : "active",
+        notes: input.notes?.trim() || undefined,
+        paidOffAt: isPaidOff ? now : undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await persist({
+        ...ws,
+        debts: [...(ws.debts ?? []), next],
+      });
+      return next;
+    },
+
+    updateDebt: async (id, patch) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const now = new Date().toISOString();
+      const debts = (ws.debts ?? []).map((d) => {
+        if (d.id !== id) return d;
+        const nextCurrent =
+          patch.currentBalance !== undefined
+            ? round2(Math.max(0, patch.currentBalance))
+            : d.currentBalance;
+        const nextOriginal =
+          patch.originalBalance !== undefined
+            ? round2(Math.max(nextCurrent, Math.max(0, patch.originalBalance)))
+            : Math.max(d.originalBalance, nextCurrent);
+        const isPaidOff = nextCurrent <= 0.005;
+        return {
+          ...d,
+          ...patch,
+          name: patch.name !== undefined ? patch.name.trim() : d.name,
+          currentBalance: nextCurrent,
+          originalBalance: nextOriginal,
+          apr: patch.apr !== undefined ? round2(Math.min(200, Math.max(0, patch.apr))) : d.apr,
+          minimumPayment:
+            patch.minimumPayment !== undefined
+              ? round2(Math.max(0, patch.minimumPayment))
+              : d.minimumPayment,
+          dueDay:
+            "dueDay" in patch
+              ? patch.dueDay
+                ? Math.min(31, Math.max(1, Math.round(patch.dueDay)))
+                : undefined
+              : d.dueDay,
+          notes: "notes" in patch ? patch.notes?.trim() || undefined : d.notes,
+          status: isPaidOff ? ("paid_off" as const) : ("active" as const),
+          paidOffAt: isPaidOff ? d.paidOffAt ?? now : undefined,
+          updatedAt: now,
+        };
+      });
+      await persist({ ...ws, debts });
+    },
+
+    deleteDebt: async (id) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const transactions = ws.transactions.map((tx) =>
+        tx.debtId === id ? { ...tx, debtId: undefined, debtPaymentId: undefined } : tx
+      );
+      await persist({
+        ...ws,
+        debts: (ws.debts ?? []).filter((d) => d.id !== id),
+        debtPayments: (ws.debtPayments ?? []).filter((p) => p.debtId !== id),
+        transactions,
+      });
+    },
+
+    logDebtPayment: async (input) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const debt = (ws.debts ?? []).find((d) => d.id === input.debtId);
+      if (!debt || input.amountOriginal <= 0) return;
+
+      const cleanDate = input.date || getTodayDateOnly();
+      const [yStr, mStr] = cleanDate.split("-");
+      const year = Number(yStr) || get().activeYear;
+      const month = Number(mStr) || get().activeMonth;
+      const rate = getExchangeRateForMonth(ws.monthlyExchangeRates, year, month);
+      const now = new Date().toISOString();
+
+      const amountBaseCurrency = convertCurrency(
+        input.amountOriginal,
+        input.currency,
+        ws.user.baseCurrency,
+        rate
+      );
+      const amountAppliedToDebt = convertCurrency(
+        input.amountOriginal,
+        input.currency,
+        debt.currency,
+        rate
+      );
+      const balanceBefore = debt.currentBalance;
+      const balanceAfter = round2(Math.max(0, balanceBefore - amountAppliedToDebt));
+      const paidOffNow = balanceAfter <= 0.005;
+
+      const paymentId = generateId("dpay");
+      let budgets = [...ws.budgets];
+      let transactions = [...ws.transactions];
+      let linkedTransactionId: string | undefined;
+
+      if (input.linkToBudget) {
+        let targetBudget = budgets.find((b) => b.year === year && b.month === month);
+        if (!targetBudget) {
+          const created = buildDraftBudgetFromPrevious({
+            userId: ws.user.id,
+            year,
+            month,
+            previousBudget: budgets[0] ?? null,
+            categories: ws.categories,
+            recurringExpenses: [],
+            recurringIncome: [],
+            baseCurrency: ws.user.baseCurrency,
+            usdToHnl: rate,
+            activateImmediately: budgets.length === 0,
+          });
+          targetBudget = created.budget;
+          budgets = [targetBudget, ...budgets];
+        }
+
+        const txId = generateId("tx");
+        linkedTransactionId = txId;
+        const prefix = input.descriptionPrefix?.trim() || "Debt Payment";
+        const newTx: Transaction = {
+          id: txId,
+          userId: ws.user.id,
+          budgetId: targetBudget.id,
+          type: "expense",
+          categoryId: input.categoryId,
+          paymentMethodId: input.paymentMethodId,
+          amountOriginal: round2(input.amountOriginal),
+          currency: input.currency,
+          exchangeRate: rate,
+          amountBaseCurrency,
+          description: `${prefix}: ${debt.name}`,
+          notes: input.notes?.trim() || undefined,
+          date: cleanDate,
+          debtId: debt.id,
+          debtPaymentId: paymentId,
+          createdAt: now,
+        };
+        transactions = [newTx, ...transactions];
+      }
+
+      const newPayment = {
+        id: paymentId,
+        userId: ws.user.id,
+        debtId: debt.id,
+        amountOriginal: round2(input.amountOriginal),
+        currency: input.currency,
+        exchangeRate: rate,
+        amountBaseCurrency,
+        amountAppliedToDebt,
+        balanceBefore,
+        balanceAfter: paidOffNow ? 0 : balanceAfter,
+        date: cleanDate,
+        linkedTransactionId,
+        notes: input.notes?.trim() || undefined,
+        createdAt: now,
+      };
+
+      const debts = (ws.debts ?? []).map((d) =>
+        d.id === debt.id
+          ? {
+              ...d,
+              currentBalance: paidOffNow ? 0 : balanceAfter,
+              status: paidOffNow ? ("paid_off" as const) : ("active" as const),
+              paidOffAt: paidOffNow ? d.paidOffAt ?? now : undefined,
+              updatedAt: now,
+            }
+          : d
+      );
+
+      await persist({
+        ...ws,
+        budgets,
+        transactions,
+        debts,
+        debtPayments: [newPayment, ...(ws.debtPayments ?? [])],
+      });
+    },
+
+    deleteDebtPayment: async (paymentId) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const payment = (ws.debtPayments ?? []).find((p) => p.id === paymentId);
+      if (!payment) return;
+      const now = new Date().toISOString();
+
+      const debts = (ws.debts ?? []).map((d) => {
+        if (d.id !== payment.debtId) return d;
+        const restored = round2(d.currentBalance + payment.amountAppliedToDebt);
+        return {
+          ...d,
+          currentBalance: restored,
+          originalBalance: Math.max(d.originalBalance, restored),
+          status: restored <= 0.005 ? ("paid_off" as const) : ("active" as const),
+          paidOffAt: restored <= 0.005 ? d.paidOffAt : undefined,
+          updatedAt: now,
+        };
+      });
+
+      const transactions = payment.linkedTransactionId
+        ? ws.transactions.filter((tx) => tx.id !== payment.linkedTransactionId)
+        : ws.transactions;
+
+      await persist({
+        ...ws,
+        debts,
+        debtPayments: (ws.debtPayments ?? []).filter((p) => p.id !== paymentId),
+        transactions,
+      });
+    },
+
+    setDebtExtraMonthlyPayment: async (amount) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const now = new Date().toISOString();
+      const debtPlan = {
+        ...(ws.debtPlan ?? { cushionTipDismissed: false }),
+        extraMonthlyPayment: round2(Math.max(0, amount)),
+        updatedAt: now,
+      };
+      await persist({
+        ...ws,
+        debtPlan,
+        user: { ...ws.user, debtPlan },
+      });
+    },
+
+    dismissDebtCushionTip: async () => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const now = new Date().toISOString();
+      const debtPlan = {
+        ...(ws.debtPlan ?? { extraMonthlyPayment: 0 }),
+        cushionTipDismissed: true,
+        updatedAt: now,
+      };
+      await persist({
+        ...ws,
+        debtPlan,
+        user: { ...ws.user, debtPlan },
+      });
     },
   };
 });

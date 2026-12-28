@@ -312,10 +312,15 @@ export default function TransactionsPage() {
                             color={isIncome ? "#10B981" : cat?.color ?? "#64748B"}
                           />
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <p className="truncate text-sm font-semibold text-[var(--text)]">
                                 {tx.description || tx.sourceName || t("nav.transactions")}
                               </p>
+                              {tx.debtPaymentId && (
+                                <Badge variant="purple" className="text-[10px] py-0.5 px-2">
+                                  {t("debt.txBadge")}
+                                </Badge>
+                              )}
                               {tx.recurringExpenseId && !tx.recurringConfirmed && (
                                 <Badge variant="amber">{t("common.review")}</Badge>
                               )}
@@ -511,9 +516,16 @@ export default function TransactionsPage() {
         {detailTx && (
           <div className="space-y-4">
             <div className="text-center rounded-2xl bg-[var(--surface-subtle)] p-5">
-              <p className="text-xs font-medium text-[var(--muted)] uppercase">
-                {detailTx.type === "income" ? t("common.income") : t("common.expense")}
-              </p>
+              <div className="flex items-center justify-center gap-2">
+                <p className="text-xs font-medium text-[var(--muted)] uppercase">
+                  {detailTx.type === "income" ? t("common.income") : t("common.expense")}
+                </p>
+                {detailTx.debtPaymentId && (
+                  <Badge variant="purple" className="text-[10px] py-0.5 px-2">
+                    {t("debt.txBadge")}
+                  </Badge>
+                )}
+              </div>
               <p
                 className={cn(
                   "mt-1 font-display text-3xl font-bold tabular-nums",

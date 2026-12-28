@@ -38,10 +38,21 @@ import {
   hasMathOperator,
 } from "../src/lib/engines/mathExpression";
 import {
+  dedupeById,
+  docIdForCollection,
   rekeyWorkspaceUserId,
   stripUndefined,
 } from "../src/lib/storage/firebaseRepository";
 import { createDemoWorkspace } from "../src/lib/engines/seedData";
+import {
+  computeMonthlyInterest,
+  hasNegativeAmortization,
+  monthlyRateToApr,
+  simulateMortgageSummary,
+  simulateSnowballPlan,
+  sortDebtsForSnowball,
+} from "../src/lib/engines/debtEngine";
+import type { Debt, DebtPayment } from "../src/types/models";
 
 function test(name: string, fn: () => void) {
   fn();
@@ -204,11 +215,16 @@ test("CSV, Excel, and JSON export builders succeed", () => {
   const parsed = JSON.parse(json);
   assert.equal(parsed.user.displayName, "Alex");
   assert.ok(Array.isArray(parsed.budgets) && parsed.budgets.length === 3);
+  assert.ok(Array.isArray(parsed.debts));
+  assert.ok(Array.isArray(parsed.debtPayments));
+  assert.ok(parsed.debtPlan && typeof parsed.debtPlan.extraMonthlyPayment === "number");
 
   const wb = buildExcelWorkbook(demo);
   assert.ok(wb.SheetNames.includes("Transactions"));
   assert.ok(wb.SheetNames.includes("Budgets"));
-  assert.equal(wb.SheetNames.length, 8);
+  assert.ok(wb.SheetNames.includes("Debts"));
+  assert.ok(wb.SheetNames.includes("Debt Payments"));
+  assert.equal(wb.SheetNames.length, 10);
 });
 
 test("Bilingual EN/ES translations have full parity and Honduras localization", () => {
@@ -388,6 +404,312 @@ test("Firestore stripUndefined and rekeyWorkspaceUserId preserve data safely", (
   const julyRekeyed = rekeyed.budgets.find((b) => b.year === 2026 && b.month === 7)!;
   assert.equal(julyRekeyed.id, "2026-07-firebase_uid_999");
   assert.ok(rekeyed.transactions.some((t) => t.budgetId === julyRekeyed.id));
+});
+
+test("Debt Snowball orders mixed HNL/USD debts smallest-first with APR tie-break and excludes mortgages", () => {
+  const debts: Debt[] = [
+    {
+      id: "d_mortgage",
+      userId: "u1",
+      name: "Home Mortgage",
+      type: "mortgage",
+      currency: "HNL",
+      originalBalance: 2000000,
+      currentBalance: 1800000,
+      apr: 10.5,
+      minimumPayment: 19000,
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: "d_usd_auto",
+      userId: "u1",
+      name: "Auto Loan USD",
+      type: "auto_loan",
+      currency: "USD",
+      originalBalance: 1500,
+      currentBalance: 1000, // 26,450 HNL
+      apr: 14,
+      minimumPayment: 150,
+      status: "active",
+      createdAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    },
+    {
+      id: "d_hnl_card_low_apr",
+      userId: "u1",
+      name: "Bank Card A",
+      type: "credit_card",
+      currency: "HNL",
+      originalBalance: 12000,
+      currentBalance: 10000,
+      apr: 24,
+      minimumPayment: 700,
+      status: "active",
+      createdAt: "2026-01-03T00:00:00.000Z",
+      updatedAt: "2026-01-03T00:00:00.000Z",
+    },
+    {
+      id: "d_hnl_card_high_apr",
+      userId: "u1",
+      name: "Store Card B",
+      type: "credit_card",
+      currency: "HNL",
+      originalBalance: 12000,
+      currentBalance: 10000, // Same balance, higher APR wins tie-break
+      apr: 42,
+      minimumPayment: 900,
+      status: "active",
+      createdAt: "2026-01-04T00:00:00.000Z",
+      updatedAt: "2026-01-04T00:00:00.000Z",
+    },
+  ];
+
+  const sorted = sortDebtsForSnowball(debts, "HNL", 26.45);
+  assert.equal(sorted.length, 3, "Mortgage must be excluded from Snowball order");
+  assert.deepEqual(
+    sorted.map((d) => d.id),
+    ["d_hnl_card_high_apr", "d_hnl_card_low_apr", "d_usd_auto"]
+  );
+
+  const mortgageSummary = simulateMortgageSummary(debts[0], 2026, 7);
+  assert.equal(mortgageSummary.hasNegativeAmortization, false);
+  assert.ok(mortgageSummary.monthsRemaining !== null && mortgageSummary.monthsRemaining > 100);
+  assert.ok(mortgageSummary.monthlyInterest > 15000);
+});
+
+test("Debt Snowball rollover, extra payment, and one-time windfall beat minimums-only", () => {
+  const debts: Debt[] = [
+    {
+      id: "s1",
+      userId: "u1",
+      name: "Store Card",
+      type: "credit_card",
+      currency: "HNL",
+      originalBalance: 12000,
+      currentBalance: 8500,
+      apr: 42,
+      minimumPayment: 650,
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: "s2",
+      userId: "u1",
+      name: "Personal Loan",
+      type: "personal_loan",
+      currency: "HNL",
+      originalBalance: 45000,
+      currentBalance: 30000,
+      apr: 18,
+      minimumPayment: 1800,
+      status: "active",
+      createdAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    },
+  ];
+
+  const baseSim = simulateSnowballPlan({
+    debts,
+    extraMonthlyPayment: 0,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+  const boostedSim = simulateSnowballPlan({
+    debts,
+    extraMonthlyPayment: 1500,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+  const windfallSim = simulateSnowballPlan({
+    debts,
+    extraMonthlyPayment: 1500,
+    oneTimeWindfall: 8500,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+
+  assert.equal(baseSim.stalled, false);
+  assert.ok(baseSim.monthsSaved > 0, "Snowball rollover alone should save months vs minimums-only");
+  assert.ok(boostedSim.monthsToDebtFree! < baseSim.monthsToDebtFree!);
+  assert.ok(boostedSim.interestSavedBase > baseSim.interestSavedBase);
+  assert.ok(windfallSim.monthsToDebtFree! < boostedSim.monthsToDebtFree!);
+  assert.equal(boostedSim.focusTarget?.debt.id, "s1");
+  assert.equal(boostedSim.focusTarget?.recommendedPaymentNative, 2150);
+  assert.equal(boostedSim.milestones.length, 2);
+});
+
+test("0% APR, monthly-to-APR helper, and negative amortization stalled safeguard", () => {
+  assert.equal(monthlyRateToApr(3.5), 42);
+  assert.equal(computeMonthlyInterest(10000, 0), 0);
+
+  const zeroAprDebt: Debt = {
+    id: "z1",
+    userId: "u1",
+    name: "Cuotas 0%",
+    type: "other",
+    currency: "HNL",
+    originalBalance: 6000,
+    currentBalance: 6000,
+    apr: 0,
+    minimumPayment: 1000,
+    status: "active",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const zeroSim = simulateSnowballPlan({
+    debts: [zeroAprDebt],
+    extraMonthlyPayment: 0,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+  assert.equal(zeroSim.monthsToDebtFree, 6);
+  assert.equal(zeroSim.totalInterestSnowballBase, 0);
+
+  const negDebt: Debt = {
+    id: "n1",
+    userId: "u1",
+    name: "High APR Min",
+    type: "credit_card",
+    currency: "HNL",
+    originalBalance: 20000,
+    currentBalance: 20000,
+    apr: 60, // 5%/mo = 1,000 interest
+    minimumPayment: 500, // < 1,000 interest
+    status: "active",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  assert.equal(hasNegativeAmortization(negDebt), true);
+  const negSim = simulateSnowballPlan({
+    debts: [negDebt],
+    extraMonthlyPayment: 0,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+  assert.equal(negSim.stalled, true);
+  assert.deepEqual(negSim.stalledDebtIds, ["n1"]);
+});
+
+test("Debt achievements, alerts, and rekeyWorkspaceUserId work seamlessly", () => {
+  const paidConsumer: Debt = {
+    id: "d_paid",
+    userId: "old_uid",
+    name: "Cleared Card",
+    type: "credit_card",
+    currency: "HNL",
+    originalBalance: 5000,
+    currentBalance: 0,
+    apr: 36,
+    minimumPayment: 400,
+    status: "paid_off",
+    paidOffAt: "2026-07-10T00:00:00.000Z",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-07-10T00:00:00.000Z",
+  };
+  const dueNegDebt: Debt = {
+    id: "d_warn",
+    userId: "old_uid",
+    name: "Urgent Card",
+    type: "credit_card",
+    currency: "HNL",
+    originalBalance: 20000,
+    currentBalance: 20000,
+    apr: 60,
+    minimumPayment: 500,
+    dueDay: 16,
+    status: "active",
+    createdAt: "2026-02-01T00:00:00.000Z",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  };
+  const payment: DebtPayment = {
+    id: "dp_1",
+    userId: "old_uid",
+    debtId: "d_paid",
+    amountOriginal: 5000,
+    currency: "HNL",
+    exchangeRate: 26.45,
+    amountBaseCurrency: 5000,
+    amountAppliedToDebt: 5000,
+    balanceBefore: 5000,
+    balanceAfter: 0,
+    date: "2026-07-10",
+    createdAt: "2026-07-10T00:00:00.000Z",
+  };
+
+  const unlocksOnlyPaid = evaluateAchievements({
+    userId: "old_uid",
+    budgets: demo.budgets,
+    transactions: demo.transactions,
+    categories: demo.categories,
+    existingUnlocks: [],
+    debts: [paidConsumer],
+    debtPayments: [payment],
+  });
+  assert.ok(unlocksOnlyPaid.some((u) => u.achievementId === "debt_plan_started"));
+  assert.ok(unlocksOnlyPaid.some((u) => u.achievementId === "first_debt_crushed"));
+  assert.ok(unlocksOnlyPaid.some((u) => u.achievementId === "debt_free_champion"));
+
+  const alerts = syncNotifications({
+    userId: "old_uid",
+    existing: [],
+    budget: julyBudget,
+    allTransactions: demo.transactions,
+    categories: demo.categories,
+    baseCurrency: "HNL",
+    debts: [dueNegDebt],
+    debtPayments: [],
+    now: new Date(2026, 6, 14),
+    lang: "en",
+  });
+  assert.ok(alerts.some((a) => a.key === "debt_neg_amort_d_warn" && a.actionType === "debt"));
+  assert.ok(alerts.some((a) => a.key === "debt_due_2026-07_d_warn" && a.severity === "reminder"));
+
+  const wsWithDebt = {
+    ...demo,
+    debts: [paidConsumer, dueNegDebt],
+    debtPayments: [payment],
+  };
+  const rekeyed = rekeyWorkspaceUserId(wsWithDebt, "new_uid_123");
+  assert.ok(rekeyed.debts.every((d) => d.userId === "new_uid_123"));
+  assert.ok(rekeyed.debtPayments.every((p) => p.userId === "new_uid_123"));
+
+  // Verify UID-prefixed doc ID helper and legacy deduplication
+  assert.equal(docIdForCollection("budgets", "uidA", "2026-07-uidA"), "2026-07-uidA");
+  assert.equal(docIdForCollection("debts", "uidA", "debt_1"), "uidA_debt_1");
+  assert.equal(docIdForCollection("transactions", "uidA", "tx_1"), "uidA_tx_1");
+  const deduped = dedupeById("uidA", [
+    { id: "tx_1", data: { id: "tx_1", val: "legacy" } },
+    { id: "uidA_tx_1", data: { id: "tx_1", val: "prefixed" } },
+  ]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].val, "prefixed");
+
+  // Verify orphan transaction budgetId gets re-keyed to YYYY-MM-<newUid>
+  const wsWithOrphan = {
+    ...demo,
+    transactions: [
+      {
+        ...demo.transactions[0],
+        budgetId: "2025-11-old_guest_uid",
+        date: "2025-11-15",
+      },
+    ],
+  };
+  const rekeyedOrphan = rekeyWorkspaceUserId(wsWithOrphan, "fb_uid_777");
+  assert.equal(rekeyedOrphan.transactions[0].budgetId, "2025-11-fb_uid_777");
 });
 
 console.log("\nAll Budget Buddy V1 engine checks passed!");

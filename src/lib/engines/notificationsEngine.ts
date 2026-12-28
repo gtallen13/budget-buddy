@@ -2,6 +2,8 @@ import type {
   Budget,
   Category,
   Currency,
+  Debt,
+  DebtPayment,
   Language,
   NotificationItem,
   Transaction,
@@ -14,6 +16,7 @@ import {
   getMonthTransactions,
 } from "./budgetEngine";
 import { formatCurrency, formatMonthLabel, getMonthKey } from "./currency";
+import { computeMonthlyInterest, hasNegativeAmortization } from "./debtEngine";
 
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -24,10 +27,22 @@ export function syncNotifications(params: {
   allTransactions: Transaction[];
   categories: Category[];
   baseCurrency: Currency;
+  debts?: Debt[];
+  debtPayments?: DebtPayment[];
   now?: Date;
   lang?: Language;
 }): NotificationItem[] {
-  const { userId, existing, budget, allTransactions, categories, baseCurrency, lang = "en" } = params;
+  const {
+    userId,
+    existing,
+    budget,
+    allTransactions,
+    categories,
+    baseCurrency,
+    debts = [],
+    debtPayments = [],
+    lang = "en",
+  } = params;
   const isEs = lang === "es";
   const now = params.now ?? new Date();
   const nowIso = now.toISOString();
@@ -199,6 +214,54 @@ export function syncNotifications(params: {
         severity: "info",
         actionType: "transactions",
         actionPayload: { monthKey },
+      });
+    }
+  }
+
+  // 7. Debt negative amortization warnings
+  const activeDebts = debts.filter((d) => d.status === "active" && d.currentBalance > 0.005);
+  for (const debt of activeDebts) {
+    if (hasNegativeAmortization(debt)) {
+      const monthlyInt = computeMonthlyInterest(debt.currentBalance, debt.apr);
+      upsert(`debt_neg_amort_${debt.id}`, {
+        title: isEs
+          ? `El pago mínimo de ${debt.name} no cubre el interés`
+          : `${debt.name} minimum doesn't cover interest`,
+        message: isEs
+          ? `Interés mensual aprox.: ${formatCurrency(monthlyInt, debt.currency)} vs pago mínimo de ${formatCurrency(debt.minimumPayment, debt.currency)}. Aumenta el pago para reducir el saldo.`
+          : `Est. monthly interest is ${formatCurrency(monthlyInt, debt.currency)} vs your ${formatCurrency(debt.minimumPayment, debt.currency)} minimum. Raise your payment to reduce this balance.`,
+        severity: "warning",
+        actionType: "debt",
+      });
+    }
+  }
+
+  // 8. Upcoming debt due-date reminders (due within next 5 days of active month)
+  const activeMonthKey = budget
+    ? getMonthKey(budget.year, budget.month)
+    : getMonthKey(now.getFullYear(), now.getMonth() + 1);
+  const currentDay = now.getDate();
+  const isCurrentRealMonth =
+    !budget || (budget.year === now.getFullYear() && budget.month === now.getMonth() + 1);
+  if (isCurrentRealMonth) {
+    for (const debt of activeDebts) {
+      if (!debt.dueDay) continue;
+      const daysUntilDue = debt.dueDay - currentDay;
+      if (daysUntilDue < -1 || daysUntilDue > 5) continue;
+      const paidThisMonth = debtPayments.some(
+        (p) => p.debtId === debt.id && p.date.slice(0, 7) === activeMonthKey
+      );
+      if (paidThisMonth) continue;
+      upsert(`debt_due_${activeMonthKey}_${debt.id}`, {
+        title: isEs
+          ? `Pago próximo: ${debt.name}`
+          : `Upcoming debt payment: ${debt.name}`,
+        message: isEs
+          ? `Vence el día ${debt.dueDay}. Pago mínimo: ${formatCurrency(debt.minimumPayment, debt.currency)}.`
+          : `Due on day ${debt.dueDay}. Minimum payment: ${formatCurrency(debt.minimumPayment, debt.currency)}.`,
+        severity: "reminder",
+        actionType: "debt",
+        actionPayload: { monthKey: activeMonthKey },
       });
     }
   }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownRight, ArrowUpRight, CreditCard, TrendingUp } from "lucide-react";
+import Link from "next/link";
+import { ArrowDownRight, ArrowLeft, ArrowUpRight, CreditCard, TrendingUp } from "lucide-react";
 import { useBudgetStore } from "@/store/useBudgetStore";
 import { useTranslation } from "@/lib/i18n/useTranslation";
 import {
@@ -81,7 +82,16 @@ export default function ReportsPage() {
   return (
     <div className="space-y-5">
       <div data-tour="reports-section" className="space-y-4">
-      <div>
+      <div className="space-y-1.5">
+        <Tooltip text={t("btip.backTools")} className="lg:hidden">
+          <Link
+            href="/tools"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] dark:text-purple-300 hover:underline"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {t("nav.tools")}
+          </Link>
+        </Tooltip>
         <h1 className="font-display text-2xl font-bold text-[var(--text)]">
           {t("nav.reports")}
         </h1>

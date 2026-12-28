@@ -12,10 +12,12 @@ import {
   ChevronRight,
   HelpCircle,
   Home,
+  LayoutGrid,
   List,
   Moon,
   PieChart,
   Plus,
+  Snowflake,
   Sun,
   User,
   X,
@@ -37,21 +39,33 @@ import { LanguageToggle } from "@/components/ui/LanguageToggle";
 import { Button } from "@/components/ui/Button";
 import { Tooltip } from "@/components/ui/Tooltip";
 
-const NAV_ITEMS: {
+const DESKTOP_NAV_ITEMS: {
   href: string;
   labelKey: TranslationKey;
-  desktopLabelKey: TranslationKey;
   icon: typeof Home;
 }[] = [
-  { href: "/", labelKey: "nav.home", desktopLabelKey: "nav.dashboard", icon: Home },
+  { href: "/", labelKey: "nav.dashboard", icon: Home },
+  { href: "/transactions", labelKey: "nav.transactions", icon: List },
+  { href: "/budget", labelKey: "nav.budget", icon: PieChart },
+  { href: "/debt", labelKey: "nav.debtSnowball", icon: Snowflake },
+  { href: "/reports", labelKey: "nav.reports", icon: BarChart3 },
+];
+
+const MOBILE_NAV_ITEMS: {
+  href: string;
+  labelKey: TranslationKey;
+  icon: typeof Home;
+  matchPrefixes?: string[];
+}[] = [
+  { href: "/", labelKey: "nav.home", icon: Home },
+  { href: "/transactions", labelKey: "nav.transactions", icon: List },
+  { href: "/budget", labelKey: "nav.budget", icon: PieChart },
   {
-    href: "/transactions",
-    labelKey: "nav.transactions",
-    desktopLabelKey: "nav.transactions",
-    icon: List,
+    href: "/tools",
+    labelKey: "nav.tools",
+    icon: LayoutGrid,
+    matchPrefixes: ["/tools", "/debt", "/reports"],
   },
-  { href: "/budget", labelKey: "nav.budget", desktopLabelKey: "nav.budget", icon: PieChart },
-  { href: "/reports", labelKey: "nav.reports", desktopLabelKey: "nav.reports", icon: BarChart3 },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -113,8 +127,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     .slice(0, 2)
     .toUpperCase();
 
-  const isRouteActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname.startsWith(href);
+  const isRouteActive = (href: string, matchPrefixes?: string[]) => {
+    if (matchPrefixes?.length) {
+      return matchPrefixes.some((p) => pathname.startsWith(p));
+    }
+    return href === "/" ? pathname === "/" : pathname.startsWith(href);
+  };
 
   const prevMonth = () => {
     const p = shiftMonth(activeYear, activeMonth, -1);
@@ -162,7 +180,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <nav className="flex-1 space-y-1 px-3 py-5 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+          {DESKTOP_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isRouteActive(item.href);
             return (
@@ -177,7 +195,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 )}
               >
                 <Icon className="h-5 w-5 shrink-0" />
-                {t(item.desktopLabelKey)}
+                {t(item.labelKey)}
               </Link>
             );
           })}
@@ -453,9 +471,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
         <div className="mx-auto grid max-w-md grid-cols-5 items-center h-[68px] px-2">
-          {NAV_ITEMS.slice(0, 2).map((item) => {
+          {MOBILE_NAV_ITEMS.slice(0, 2).map((item) => {
             const Icon = item.icon;
-            const active = isRouteActive(item.href);
+            const active = isRouteActive(item.href, item.matchPrefixes);
             return (
               <Link
                 key={item.href}
@@ -483,9 +501,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
           </div>
 
-          {NAV_ITEMS.slice(2, 4).map((item) => {
+          {MOBILE_NAV_ITEMS.slice(2, 4).map((item) => {
             const Icon = item.icon;
-            const active = isRouteActive(item.href);
+            const active = isRouteActive(item.href, item.matchPrefixes);
             return (
               <Link
                 key={item.href}
