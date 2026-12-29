@@ -1,0 +1,817 @@
+import assert from "node:assert/strict";
+import {
+  applyQuickAllocate,
+  computeBudgetTotals,
+  computeDailyPacing,
+  detectOverspendingSuggestions,
+  getMonthTransactions,
+  recordAllocationAdjustment,
+  sortCategoriesWithOtherLast,
+} from "../src/lib/engines/budgetEngine";
+import {
+  convertCurrency,
+  formatCurrency,
+  formatMonthLabel,
+  DEFAULT_USD_TO_HNL,
+} from "../src/lib/engines/currency";
+import {
+  TRANSLATIONS,
+  translateCategoryName,
+  translatePaymentMethodName,
+  translateBudgetStatus,
+  translateHealthLevel,
+  translateIncomePresetName,
+} from "../src/lib/i18n/translations";
+import {
+  calculateAdherenceScore,
+  calculateBudgetHealthScore,
+} from "../src/lib/engines/healthScoreEngine";
+import { buildMonthlyReport } from "../src/lib/engines/reportsEngine";
+import { syncNotifications } from "../src/lib/engines/notificationsEngine";
+import { evaluateAchievements } from "../src/lib/engines/achievementsEngine";
+import {
+  buildExcelWorkbook,
+  buildJsonBackup,
+  buildTransactionsCsv,
+} from "../src/lib/engines/exportEngine";
+import {
+  evaluateMathExpression,
+  hasMathOperator,
+} from "../src/lib/engines/mathExpression";
+import {
+  dedupeById,
+  docIdForCollection,
+  rekeyWorkspaceUserId,
+  stripUndefined,
+} from "../src/lib/storage/firebaseRepository";
+import {
+  applyInitialSetupToWorkspace,
+  createDemoWorkspace,
+  createFreshGuestWorkspace,
+} from "../src/lib/engines/seedData";
+import {
+  computeMonthlyInterest,
+  hasNegativeAmortization,
+  monthlyRateToApr,
+  simulateMortgageSummary,
+  simulateSnowballPlan,
+  sortDebtsForSnowball,
+} from "../src/lib/engines/debtEngine";
+import type { Debt, DebtPayment } from "../src/types/models";
+
+function test(name: string, fn: () => void) {
+  fn();
+  console.log(`PASS  ${name}`);
+}
+
+const demo = createDemoWorkspace();
+const julyBudget = demo.budgets.find((b) => b.year === 2026 && b.month === 7)!;
+const julyTxs = getMonthTransactions(demo.transactions, julyBudget.id, 2026, 7);
+
+test("Demo workspace matches mockup totals (Income 45,500 | Spent 18,200 | Remaining 27,300)", () => {
+  const totals = computeBudgetTotals(julyBudget, julyTxs, demo.categories);
+  assert.equal(totals.totalIncome, 45500);
+  assert.equal(totals.totalSpent, 18200);
+  assert.equal(totals.remainingCash, 27300);
+  assert.equal(totals.budgetUsedPct, 40);
+  assert.equal(totals.totalAllocated, 43500);
+  assert.equal(totals.unallocatedAmount, 2000);
+});
+
+test("Multi-currency conversion and formatting", () => {
+  assert.equal(convertCurrency(100, "USD", "HNL", 26.45), 2645);
+  assert.equal(convertCurrency(2645, "HNL", "USD", 26.45), 100);
+  assert.equal(convertCurrency(500, "HNL", "HNL", DEFAULT_USD_TO_HNL), 500);
+  assert.equal(formatCurrency(45500, "HNL"), "L. 45,500");
+  assert.equal(formatCurrency(1250.5, "USD", { showDecimals: true }), "$1,250.50");
+});
+
+test("Daily safe-to-spend and month pacing", () => {
+  const totals = computeBudgetTotals(julyBudget, julyTxs, demo.categories);
+  const pacing = computeDailyPacing(julyBudget, totals, 2026, 7, new Date(2026, 6, 14));
+  assert.equal(pacing.daysInMonth, 31);
+  assert.equal(pacing.currentDay, 14);
+  assert.equal(pacing.remainingDays, 18);
+  assert.equal(pacing.paceStatus, "on_track");
+  assert.ok(pacing.paceDeltaPct > 5 && pacing.paceDeltaPct < 6);
+  assert.ok(pacing.safeToSpendToday > 1500 && pacing.safeToSpendToday < 1520);
+});
+
+test("Quick-allocate helpers (50/30/20, autofill savings, distribute evenly)", () => {
+  const split = applyQuickAllocate("split_50_30_20", 45500, julyBudget.allocations, demo.categories);
+  const splitSum = Math.round(split.reduce((a, b) => a + b.currentAmount, 0));
+  assert.ok(splitSum === 45500);
+  const loansCat = demo.categories.find((c) => c.name === "Loans");
+  const ccCat = demo.categories.find((c) => c.name === "Credit Cards");
+  assert.ok(loansCat && ccCat, "Demo categories should include Loans and Credit Cards");
+  assert.equal(translateCategoryName("Loans", "es"), "Préstamos");
+  assert.equal(translateCategoryName("Credit Cards", "es"), "Tarjetas de Crédito");
+  assert.ok((split.find((a) => a.categoryId === loansCat!.id)?.currentAmount ?? 0) > 0);
+  assert.ok((split.find((a) => a.categoryId === ccCat!.id)?.currentAmount ?? 0) > 0);
+
+  const autofilled = applyQuickAllocate(
+    "autofill_savings",
+    45500,
+    julyBudget.allocations,
+    demo.categories
+  );
+  const autoSum = Math.round(autofilled.reduce((a, b) => a + b.currentAmount, 0));
+  assert.equal(autoSum, 45500);
+  const savingsCat = demo.categories.find((c) => c.name === "Savings")!;
+  const savingsAlloc = autofilled.find((a) => a.categoryId === savingsCat.id)!;
+  assert.equal(savingsAlloc.currentAmount, 6825 + 2000);
+
+  const even = applyQuickAllocate("distribute_even", 45500, julyBudget.allocations, demo.categories);
+  const evenSum = Math.round(even.reduce((a, b) => a + b.currentAmount, 0));
+  assert.equal(evenSum, 45500);
+});
+
+test("Budget Health Score matches V1 spec worked adherence examples", () => {
+  assert.equal(calculateAdherenceScore(40000, 38000), 40);
+  assert.equal(calculateAdherenceScore(40000, 44000), 28);
+  assert.equal(calculateAdherenceScore(40000, 55000), 10);
+
+  const health = calculateBudgetHealthScore(
+    julyBudget,
+    julyTxs,
+    demo.categories,
+    new Date(2026, 6, 14)
+  );
+  assert.ok(health.score >= 85 && health.score <= 100, `Expected score >= 85, got ${health.score}`);
+  assert.equal(health.components.length, 5);
+  const maxSum = health.components.reduce((a, c) => a + c.maxScore, 0);
+  assert.equal(maxSum, 100);
+});
+
+test("Overspending detection & adjustment audit history", () => {
+  const entCat = demo.categories.find((c) => c.name === "Entertainment")!;
+  const tightenedBudget = {
+    ...julyBudget,
+    allocations: recordAllocationAdjustment(julyBudget.allocations, entCat.id, 700, "Test tighten"),
+  };
+  const updatedAlloc = tightenedBudget.allocations.find((a) => a.categoryId === entCat.id)!;
+  assert.ok(updatedAlloc.adjustmentHistory.length >= 2);
+  const totals = computeBudgetTotals(tightenedBudget, julyTxs, demo.categories);
+  const suggestions = detectOverspendingSuggestions(tightenedBudget, totals, demo.categories);
+  assert.ok(suggestions.some((s) => s.overCategoryId === entCat.id && s.exceededAmount === 850));
+});
+
+test("Reports engine computes MoM delta, top category, and payment method shares", () => {
+  const report = buildMonthlyReport({
+    budget: julyBudget,
+    budgets: demo.budgets,
+    transactions: julyTxs,
+    allTransactions: demo.transactions,
+    categories: demo.categories,
+    paymentMethods: demo.paymentMethods,
+    year: 2026,
+    month: 7,
+  });
+  assert.equal(report.topCategory?.name, "Food");
+  assert.equal(report.topPaymentMethod?.name, "Credit Card");
+  assert.ok(report.momDeltaPct !== null && Math.round(report.momDeltaPct) === 12);
+  assert.equal(report.largestTransactions.length, 5);
+});
+
+test("Notifications 14-day retention expires stale alerts", () => {
+  const staleDate = new Date("2025-01-01T00:00:00.000Z");
+  const synced = syncNotifications({
+    userId: demo.user.id,
+    existing: [
+      {
+        id: "old_1",
+        userId: demo.user.id,
+        title: "Old alert",
+        message: "Should expire",
+        severity: "info",
+        isRead: false,
+        createdAt: staleDate.toISOString(),
+        expiresAt: "2025-01-15T00:00:00.000Z",
+      },
+    ],
+    budget: julyBudget,
+    allTransactions: demo.transactions,
+    categories: demo.categories,
+    baseCurrency: "HNL",
+    now: new Date(2026, 6, 14),
+  });
+  assert.ok(!synced.some((n) => n.id === "old_1"));
+});
+
+test("Achievements unlock engine detects milestones without duplicates", () => {
+  const unlocks = evaluateAchievements({
+    userId: demo.user.id,
+    budgets: demo.budgets,
+    transactions: demo.transactions,
+    categories: demo.categories,
+    existingUnlocks: demo.achievementUnlocks,
+  });
+  assert.ok(unlocks.some((u) => u.achievementId === "first_budget"));
+  assert.ok(unlocks.some((u) => u.achievementId === "under_budget"));
+  assert.equal(unlocks.length, demo.achievementUnlocks.length);
+});
+
+test("CSV, Excel, and JSON export builders succeed", () => {
+  const csv = buildTransactionsCsv(demo, "2026-07");
+  assert.ok(csv.startsWith("Date,Type,Description"));
+  assert.ok(csv.includes("Supermarket"));
+
+  const json = buildJsonBackup(demo);
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.user.displayName, "Alex");
+  assert.ok(Array.isArray(parsed.budgets) && parsed.budgets.length === 3);
+  assert.ok(Array.isArray(parsed.debts));
+  assert.ok(Array.isArray(parsed.debtPayments));
+  assert.ok(parsed.debtPlan && typeof parsed.debtPlan.extraMonthlyPayment === "number");
+
+  const wb = buildExcelWorkbook(demo);
+  assert.ok(wb.SheetNames.includes("Transactions"));
+  assert.ok(wb.SheetNames.includes("Budgets"));
+  assert.ok(wb.SheetNames.includes("Debts"));
+  assert.ok(wb.SheetNames.includes("Debt Payments"));
+  assert.equal(wb.SheetNames.length, 10);
+});
+
+test("Bilingual EN/ES translations have full parity and Honduras localization", () => {
+  const enKeys = Object.keys(TRANSLATIONS.en).sort();
+  const esKeys = Object.keys(TRANSLATIONS.es).sort();
+  assert.deepEqual(enKeys, esKeys);
+  for (const key of enKeys as (keyof typeof TRANSLATIONS.en)[]) {
+    assert.ok(TRANSLATIONS.en[key].trim().length > 0, `Empty EN key: ${key}`);
+    assert.ok(TRANSLATIONS.es[key].trim().length > 0, `Empty ES key: ${key}`);
+  }
+
+  assert.equal(formatMonthLabel(2026, 7, "es"), "Julio 2026");
+  assert.equal(formatMonthLabel(2026, 7, "en"), "July 2026");
+  assert.equal(translateCategoryName("Food", "es"), "Comida");
+  assert.equal(translateCategoryName("Unallocated", "es"), "Sin asignar");
+  assert.equal(translateCategoryName("My Custom Cat", "es"), "My Custom Cat");
+  assert.equal(translatePaymentMethodName("Credit Card", "es"), "Tarjeta de Crédito");
+  assert.equal(translatePaymentMethodName("BAC Personal", "es"), "BAC Personal");
+  assert.equal(translateBudgetStatus("draft", "es"), "Borrador");
+  assert.equal(translateHealthLevel("Excellent", "es"), "Excelente");
+
+  const totals = computeBudgetTotals(julyBudget, julyTxs, demo.categories);
+  const pacingEs = computeDailyPacing(julyBudget, totals, 2026, 7, new Date(2026, 6, 14), "es");
+  assert.equal(pacingEs.paceLabel, "A buen ritmo");
+  assert.ok(pacingEs.paceMessage.includes("Día 14 de 31"));
+
+  const healthEs = calculateBudgetHealthScore(
+    julyBudget,
+    julyTxs,
+    demo.categories,
+    new Date(2026, 6, 14),
+    "es"
+  );
+  assert.equal(healthEs.components[0].label, "Cumplimiento del presupuesto");
+
+  const reportEs = buildMonthlyReport({
+    budget: julyBudget,
+    budgets: demo.budgets,
+    transactions: julyTxs,
+    allTransactions: demo.transactions,
+    categories: demo.categories,
+    paymentMethods: demo.paymentMethods,
+    year: 2026,
+    month: 7,
+    lang: "es",
+  });
+  assert.ok(reportEs.paymentInsight.includes("tarjetas de crédito"));
+  assert.equal(reportEs.weeklyTrend[0].label, "S1");
+
+  const notifEs = syncNotifications({
+    userId: demo.user.id,
+    existing: [],
+    budget: julyBudget,
+    allTransactions: demo.transactions,
+    categories: demo.categories,
+    baseCurrency: "HNL",
+    now: new Date(2026, 6, 14),
+    lang: "es",
+  });
+  assert.ok(notifEs.some((n) => n.title.includes("pago fijo")));
+});
+
+test("Safe inline calculator math expression parser", () => {
+  assert.equal(hasMathOperator("650 + 890 + 280"), true);
+  assert.equal(hasMathOperator("4500"), false);
+
+  const add = evaluateMathExpression("650 + 890 + 280");
+  assert.ok(add.ok && add.value === 1820 && add.isExpression);
+
+  const sub = evaluateMathExpression("4550 - 550");
+  assert.ok(sub.ok && sub.value === 4000);
+
+  const prec = evaluateMathExpression("650 + 150 * 2");
+  assert.ok(prec.ok && prec.value === 950);
+
+  const paren = evaluateMathExpression("(650 + 150) * 2");
+  assert.ok(paren.ok && paren.value === 1600);
+
+  const div = evaluateMathExpression("100 / 3");
+  assert.ok(div.ok && div.value === 33.33);
+
+  const uniMul = evaluateMathExpression("450 × 4");
+  assert.ok(uniMul.ok && uniMul.value === 1800);
+
+  const uniDiv = evaluateMathExpression("1,200 ÷ 3");
+  assert.ok(uniDiv.ok && uniDiv.value === 400);
+
+  const divZero = evaluateMathExpression("500 / 0");
+  assert.equal(divZero.ok, false);
+
+  const negClamp = evaluateMathExpression("100 - 500");
+  assert.ok(negClamp.ok && negClamp.value === 0);
+
+  const badSyntax = evaluateMathExpression("650 + * 200");
+  assert.equal(badSyntax.ok, false);
+});
+
+test("Other category always sorts last in categories and budget summaries", () => {
+  const customCat = {
+    id: "cat_pets",
+    userId: demo.user.id,
+    name: "Pets",
+    icon: "heart",
+    color: "#14B8A6",
+    archived: false,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const sorted = sortCategoriesWithOtherLast([...demo.categories, customCat]);
+  assert.equal(sorted[sorted.length - 1].name, "Other");
+
+  const totals = computeBudgetTotals(julyBudget, julyTxs, demo.categories);
+  const lastSummaryCat = demo.categories.find(
+    (c) => c.id === totals.categorySummaries[totals.categorySummaries.length - 1].categoryId
+  );
+  assert.equal(lastSummaryCat?.name, "Other");
+});
+
+test("Alerts celebrate exact 100%, give heads-up at 85-99%, and warn >100%", () => {
+  const entCat = demo.categories.find((c) => c.name === "Entertainment")!;
+  const otherCat = demo.categories.find((c) => c.name === "Other")!;
+  const foodCat = demo.categories.find((c) => c.name === "Food")!;
+  // July spent: Entertainment = 1550 (set alloc = 1550 -> 100%), Other = 1000 (set alloc = 1100 -> ~91%), Food = 6550 (set alloc = 6000 -> >100%)
+  const testBudget = {
+    ...julyBudget,
+    allocations: julyBudget.allocations.map((a) => {
+      if (a.categoryId === entCat.id) return { ...a, currentAmount: 1550 };
+      if (a.categoryId === otherCat.id) return { ...a, currentAmount: 1100 };
+      if (a.categoryId === foodCat.id) return { ...a, currentAmount: 6000 };
+      return a;
+    }),
+  };
+
+  const alerts = syncNotifications({
+    userId: demo.user.id,
+    existing: [],
+    budget: testBudget,
+    allTransactions: demo.transactions,
+    categories: demo.categories,
+    baseCurrency: "HNL",
+    now: new Date(2026, 6, 14),
+    lang: "en",
+  });
+
+  const entComplete = alerts.find((a) => a.key === `cat_complete_2026-07_${entCat.id}`);
+  assert.ok(entComplete && entComplete.severity === "info", "100% category should be positive info");
+  assert.ok(!alerts.some((a) => a.key === `cat_warn_2026-07_${entCat.id}`), "100% should not warn");
+
+  const otherWarn = alerts.find((a) => a.key === `cat_warn_2026-07_${otherCat.id}`);
+  assert.ok(otherWarn && otherWarn.severity === "warning", "91% category should be warning");
+
+  const foodOver = alerts.find((a) => a.key === `cat_over_2026-07_${foodCat.id}`);
+  assert.ok(foodOver && foodOver.severity === "critical", ">100% category should be critical");
+});
+
+test("Firestore stripUndefined and rekeyWorkspaceUserId preserve data safely", () => {
+  const cleaned = stripUndefined({
+    a: 1,
+    b: undefined,
+    nested: { c: "ok", d: undefined, arr: [{ e: 2, f: undefined }] },
+  });
+  assert.equal("b" in cleaned, false);
+  assert.equal("d" in cleaned.nested, false);
+  assert.equal("f" in cleaned.nested.arr[0], false);
+  assert.equal(cleaned.nested.c, "ok");
+
+  const rekeyed = rekeyWorkspaceUserId(demo, "firebase_uid_999", {
+    email: "maria@example.com",
+    authProvider: "google",
+  });
+  assert.equal(rekeyed.user.id, "firebase_uid_999");
+  assert.equal(rekeyed.user.email, "maria@example.com");
+  assert.equal(rekeyed.user.authProvider, "google");
+  assert.equal(rekeyed.isDemoData, false);
+  assert.ok(rekeyed.budgets.every((b) => b.userId === "firebase_uid_999"));
+  assert.ok(rekeyed.transactions.every((t) => t.userId === "firebase_uid_999"));
+  const julyRekeyed = rekeyed.budgets.find((b) => b.year === 2026 && b.month === 7)!;
+  assert.equal(julyRekeyed.id, "2026-07-firebase_uid_999");
+  assert.ok(rekeyed.transactions.some((t) => t.budgetId === julyRekeyed.id));
+});
+
+test("Debt Snowball orders mixed HNL/USD debts smallest-first with APR tie-break and excludes mortgages", () => {
+  const debts: Debt[] = [
+    {
+      id: "d_mortgage",
+      userId: "u1",
+      name: "Home Mortgage",
+      type: "mortgage",
+      currency: "HNL",
+      originalBalance: 2000000,
+      currentBalance: 1800000,
+      apr: 10.5,
+      minimumPayment: 19000,
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: "d_usd_auto",
+      userId: "u1",
+      name: "Auto Loan USD",
+      type: "auto_loan",
+      currency: "USD",
+      originalBalance: 1500,
+      currentBalance: 1000, // 26,450 HNL
+      apr: 14,
+      minimumPayment: 150,
+      status: "active",
+      createdAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    },
+    {
+      id: "d_hnl_card_low_apr",
+      userId: "u1",
+      name: "Bank Card A",
+      type: "credit_card",
+      currency: "HNL",
+      originalBalance: 12000,
+      currentBalance: 10000,
+      apr: 24,
+      minimumPayment: 700,
+      status: "active",
+      createdAt: "2026-01-03T00:00:00.000Z",
+      updatedAt: "2026-01-03T00:00:00.000Z",
+    },
+    {
+      id: "d_hnl_card_high_apr",
+      userId: "u1",
+      name: "Store Card B",
+      type: "credit_card",
+      currency: "HNL",
+      originalBalance: 12000,
+      currentBalance: 10000, // Same balance, higher APR wins tie-break
+      apr: 42,
+      minimumPayment: 900,
+      status: "active",
+      createdAt: "2026-01-04T00:00:00.000Z",
+      updatedAt: "2026-01-04T00:00:00.000Z",
+    },
+  ];
+
+  const sorted = sortDebtsForSnowball(debts, "HNL", 26.45);
+  assert.equal(sorted.length, 3, "Mortgage must be excluded from Snowball order");
+  assert.deepEqual(
+    sorted.map((d) => d.id),
+    ["d_hnl_card_high_apr", "d_hnl_card_low_apr", "d_usd_auto"]
+  );
+
+  const mortgageSummary = simulateMortgageSummary(debts[0], 2026, 7);
+  assert.equal(mortgageSummary.hasNegativeAmortization, false);
+  assert.ok(mortgageSummary.monthsRemaining !== null && mortgageSummary.monthsRemaining > 100);
+  assert.ok(mortgageSummary.monthlyInterest > 15000);
+});
+
+test("Debt Snowball rollover, extra payment, and one-time windfall beat minimums-only", () => {
+  const debts: Debt[] = [
+    {
+      id: "s1",
+      userId: "u1",
+      name: "Store Card",
+      type: "credit_card",
+      currency: "HNL",
+      originalBalance: 12000,
+      currentBalance: 8500,
+      apr: 42,
+      minimumPayment: 650,
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: "s2",
+      userId: "u1",
+      name: "Personal Loan",
+      type: "personal_loan",
+      currency: "HNL",
+      originalBalance: 45000,
+      currentBalance: 30000,
+      apr: 18,
+      minimumPayment: 1800,
+      status: "active",
+      createdAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    },
+  ];
+
+  const baseSim = simulateSnowballPlan({
+    debts,
+    extraMonthlyPayment: 0,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+  const boostedSim = simulateSnowballPlan({
+    debts,
+    extraMonthlyPayment: 1500,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+  const windfallSim = simulateSnowballPlan({
+    debts,
+    extraMonthlyPayment: 1500,
+    oneTimeWindfall: 8500,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+
+  assert.equal(baseSim.stalled, false);
+  assert.ok(baseSim.monthsSaved > 0, "Snowball rollover alone should save months vs minimums-only");
+  assert.ok(boostedSim.monthsToDebtFree! < baseSim.monthsToDebtFree!);
+  assert.ok(boostedSim.interestSavedBase > baseSim.interestSavedBase);
+  assert.ok(windfallSim.monthsToDebtFree! < boostedSim.monthsToDebtFree!);
+  assert.equal(boostedSim.focusTarget?.debt.id, "s1");
+  assert.equal(boostedSim.focusTarget?.recommendedPaymentNative, 2150);
+  assert.equal(boostedSim.milestones.length, 2);
+});
+
+test("0% APR, monthly-to-APR helper, and negative amortization stalled safeguard", () => {
+  assert.equal(monthlyRateToApr(3.5), 42);
+  assert.equal(computeMonthlyInterest(10000, 0), 0);
+
+  const zeroAprDebt: Debt = {
+    id: "z1",
+    userId: "u1",
+    name: "Cuotas 0%",
+    type: "other",
+    currency: "HNL",
+    originalBalance: 6000,
+    currentBalance: 6000,
+    apr: 0,
+    minimumPayment: 1000,
+    status: "active",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const zeroSim = simulateSnowballPlan({
+    debts: [zeroAprDebt],
+    extraMonthlyPayment: 0,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+  assert.equal(zeroSim.monthsToDebtFree, 6);
+  assert.equal(zeroSim.totalInterestSnowballBase, 0);
+
+  const negDebt: Debt = {
+    id: "n1",
+    userId: "u1",
+    name: "High APR Min",
+    type: "credit_card",
+    currency: "HNL",
+    originalBalance: 20000,
+    currentBalance: 20000,
+    apr: 60, // 5%/mo = 1,000 interest
+    minimumPayment: 500, // < 1,000 interest
+    status: "active",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  assert.equal(hasNegativeAmortization(negDebt), true);
+  const negSim = simulateSnowballPlan({
+    debts: [negDebt],
+    extraMonthlyPayment: 0,
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    startYear: 2026,
+    startMonth: 7,
+  });
+  assert.equal(negSim.stalled, true);
+  assert.deepEqual(negSim.stalledDebtIds, ["n1"]);
+});
+
+test("Debt achievements, alerts, and rekeyWorkspaceUserId work seamlessly", () => {
+  const paidConsumer: Debt = {
+    id: "d_paid",
+    userId: "old_uid",
+    name: "Cleared Card",
+    type: "credit_card",
+    currency: "HNL",
+    originalBalance: 5000,
+    currentBalance: 0,
+    apr: 36,
+    minimumPayment: 400,
+    status: "paid_off",
+    paidOffAt: "2026-07-10T00:00:00.000Z",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-07-10T00:00:00.000Z",
+  };
+  const dueNegDebt: Debt = {
+    id: "d_warn",
+    userId: "old_uid",
+    name: "Urgent Card",
+    type: "credit_card",
+    currency: "HNL",
+    originalBalance: 20000,
+    currentBalance: 20000,
+    apr: 60,
+    minimumPayment: 500,
+    dueDay: 16,
+    status: "active",
+    createdAt: "2026-02-01T00:00:00.000Z",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  };
+  const payment: DebtPayment = {
+    id: "dp_1",
+    userId: "old_uid",
+    debtId: "d_paid",
+    amountOriginal: 5000,
+    currency: "HNL",
+    exchangeRate: 26.45,
+    amountBaseCurrency: 5000,
+    amountAppliedToDebt: 5000,
+    balanceBefore: 5000,
+    balanceAfter: 0,
+    date: "2026-07-10",
+    createdAt: "2026-07-10T00:00:00.000Z",
+  };
+
+  const unlocksOnlyPaid = evaluateAchievements({
+    userId: "old_uid",
+    budgets: demo.budgets,
+    transactions: demo.transactions,
+    categories: demo.categories,
+    existingUnlocks: [],
+    debts: [paidConsumer],
+    debtPayments: [payment],
+  });
+  assert.ok(unlocksOnlyPaid.some((u) => u.achievementId === "debt_plan_started"));
+  assert.ok(unlocksOnlyPaid.some((u) => u.achievementId === "first_debt_crushed"));
+  assert.ok(unlocksOnlyPaid.some((u) => u.achievementId === "debt_free_champion"));
+
+  const alerts = syncNotifications({
+    userId: "old_uid",
+    existing: [],
+    budget: julyBudget,
+    allTransactions: demo.transactions,
+    categories: demo.categories,
+    baseCurrency: "HNL",
+    debts: [dueNegDebt],
+    debtPayments: [],
+    now: new Date(2026, 6, 14),
+    lang: "en",
+  });
+  assert.ok(alerts.some((a) => a.key === "debt_neg_amort_d_warn" && a.actionType === "debt"));
+  assert.ok(alerts.some((a) => a.key === "debt_due_2026-07_d_warn" && a.severity === "reminder"));
+
+  const wsWithDebt = {
+    ...demo,
+    debts: [paidConsumer, dueNegDebt],
+    debtPayments: [payment],
+  };
+  const rekeyed = rekeyWorkspaceUserId(wsWithDebt, "new_uid_123");
+  assert.ok(rekeyed.debts.every((d) => d.userId === "new_uid_123"));
+  assert.ok(rekeyed.debtPayments.every((p) => p.userId === "new_uid_123"));
+
+  // Verify UID-prefixed doc ID helper and legacy deduplication
+  assert.equal(docIdForCollection("budgets", "uidA", "2026-07-uidA"), "2026-07-uidA");
+  assert.equal(docIdForCollection("debts", "uidA", "debt_1"), "uidA_debt_1");
+  assert.equal(docIdForCollection("transactions", "uidA", "tx_1"), "uidA_tx_1");
+  const deduped = dedupeById("uidA", [
+    { id: "tx_1", data: { id: "tx_1", val: "legacy" } },
+    { id: "uidA_tx_1", data: { id: "tx_1", val: "prefixed" } },
+  ]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].val, "prefixed");
+
+  // Verify orphan transaction budgetId gets re-keyed to YYYY-MM-<newUid>
+  const wsWithOrphan = {
+    ...demo,
+    transactions: [
+      {
+        ...demo.transactions[0],
+        budgetId: "2025-11-old_guest_uid",
+        date: "2025-11-15",
+      },
+    ],
+  };
+  const rekeyedOrphan = rekeyWorkspaceUserId(wsWithOrphan, "fb_uid_777");
+  assert.equal(rekeyedOrphan.transactions[0].budgetId, "2025-11-fb_uid_777");
+});
+
+test("Income-first setup wizard saves templates, applies current month cleanly, and translates income presets", () => {
+  assert.equal(translateIncomePresetName("Salary", "es"), "Salario");
+  assert.equal(translateIncomePresetName("Biweekly Pay", "es"), "Quincena");
+  assert.equal(translateIncomePresetName("Custom Gig", "es"), "Custom Gig");
+
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const fresh = createFreshGuestWorkspace({
+    displayName: "Guest",
+    baseCurrency: "HNL",
+    onboardingCompleted: false,
+  });
+  assert.equal(fresh.user.onboardingCompleted, false);
+
+  // applyToCurrentMonth = true (mixed HNL/USD)
+  const applied = applyInitialSetupToWorkspace({
+    ws: fresh,
+    displayName: "Gabriel",
+    baseCurrency: "HNL",
+    recurringIncomeItems: [
+      { sourceName: "Salary", expectedAmount: 35000, currency: "HNL" },
+      { sourceName: "Freelance", expectedAmount: 200, currency: "USD" },
+    ],
+    recurringExpenseItems: [
+      { name: "Rent", expectedAmount: 8500, currency: "HNL", categoryName: "Housing", dueDay: 1 },
+      { name: "Internet", expectedAmount: 890, currency: "HNL", categoryName: "Utilities", dueDay: 15 },
+      { name: "Streaming", expectedAmount: 10, currency: "USD", categoryName: "Entertainment", dueDay: 22 },
+      // Zero-amount row should be filtered out
+      { name: "Empty Bill", expectedAmount: 0, currency: "HNL", categoryName: "Other", dueDay: 20 },
+    ],
+    applyToCurrentMonth: true,
+    year,
+    month,
+  });
+
+  assert.equal(applied.user.onboardingCompleted, true);
+  assert.equal(applied.user.displayName, "Gabriel");
+  assert.equal(applied.recurringIncome.length, 2);
+  assert.equal(applied.recurringExpenses.length, 3);
+
+  const budgetApplied = applied.budgets.find((b) => b.year === year && b.month === month)!;
+  assert.equal(budgetApplied.status, "active");
+  assert.ok(budgetApplied.activatedAt);
+
+  const expectedIncome = 35000 + convertCurrency(200, "USD", "HNL", DEFAULT_USD_TO_HNL);
+  assert.equal(budgetApplied.totalIncome, expectedIncome);
+
+  const incomeTxs = applied.transactions.filter((tx) => tx.type === "income");
+  const expenseTxs = applied.transactions.filter((tx) => tx.type === "expense");
+  assert.equal(incomeTxs.length, 2);
+  assert.ok(incomeTxs.every((tx) => tx.recurringConfirmed === true));
+  assert.equal(expenseTxs.length, 3);
+  assert.ok(expenseTxs.every((tx) => tx.recurringConfirmed === false));
+
+  const housingCat = applied.categories.find((c) => c.name === "Housing")!;
+  const utilitiesCat = applied.categories.find((c) => c.name === "Utilities")!;
+  const entCat = applied.categories.find((c) => c.name === "Entertainment")!;
+  assert.equal(
+    budgetApplied.allocations.find((a) => a.categoryId === housingCat.id)?.currentAmount,
+    8500
+  );
+  assert.equal(
+    budgetApplied.allocations.find((a) => a.categoryId === utilitiesCat.id)?.currentAmount,
+    890
+  );
+  assert.equal(
+    budgetApplied.allocations.find((a) => a.categoryId === entCat.id)?.currentAmount,
+    convertCurrency(10, "USD", "HNL", DEFAULT_USD_TO_HNL)
+  );
+
+  // applyToCurrentMonth = false
+  const templatesOnly = applyInitialSetupToWorkspace({
+    ws: fresh,
+    displayName: "Ana",
+    baseCurrency: "USD",
+    recurringIncomeItems: [
+      { sourceName: "Salary", expectedAmount: 2500, currency: "USD" },
+    ],
+    recurringExpenseItems: [
+      { name: "Rent", expectedAmount: 900, currency: "USD", categoryName: "Housing", dueDay: 1 },
+    ],
+    applyToCurrentMonth: false,
+    year,
+    month,
+  });
+
+  assert.equal(templatesOnly.user.onboardingCompleted, true);
+  assert.equal(templatesOnly.user.displayName, "Ana");
+  assert.equal(templatesOnly.user.baseCurrency, "USD");
+  assert.equal(templatesOnly.recurringIncome.length, 1);
+  assert.equal(templatesOnly.recurringExpenses.length, 1);
+  assert.equal(templatesOnly.transactions.length, 0);
+  const budgetTemplatesOnly = templatesOnly.budgets.find((b) => b.year === year && b.month === month)!;
+  assert.equal(budgetTemplatesOnly.status, "draft");
+});
+
+console.log("\nAll Budget Buddy V1 engine checks passed!");

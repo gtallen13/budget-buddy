@@ -1,0 +1,500 @@
+rules_version = '2';
+
+// Assumed Data Model (Budget Buddy V3):
+// - users/{userId}: id (string, == userId), email (string <= 320), displayName (string <= 120),
+//   baseCurrency ('HNL'|'USD'), language? ('en'|'es'), authProvider ('guest'|'email'|'google'|'apple'|'facebook'),
+//   theme ('light'|'dark'), country? (string <= 100), timezone? (string <= 100),
+//   financialGoals? (list <= 30), onboardingCompleted? (bool),
+//   debtPlan? (map: extraMonthlyPayment number 0..100000000, cushionTipDismissed? bool, updatedAt ISO string),
+//   createdAt (ISO string, immutable), updatedAt (ISO string).
+// - categories/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..100), icon (1..60),
+//   color (1..30), isSystem?, archived, archivedAt? (ISO string), createdAt (ISO, immutable), updatedAt (ISO).
+// - paymentMethods/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..100), type, currency,
+//   archived, archivedAt? (ISO string), createdAt (ISO, immutable).
+// - budgets/{docId}: docId == id == YYYY-MM-<userId>, userId (immutable), year (int 2000..2200, immutable),
+//   month (int 1..12, immutable), status, totalIncome, totalAllocated, totalSpent, unallocatedAmount (>= 0),
+//   allocations (list <= 100; adjustmentHistory capped at 50 entries in budgetEngine),
+//   activatedAt? (ISO), archivedAt? (ISO), createdAt (ISO, immutable).
+// - transactions/{docId}: docId == auth.uid + '_' + id, userId (immutable), budgetId (YYYY-MM-<auth.uid>),
+//   type, categoryId?, paymentMethodId?, sourceName?, amountOriginal, currency, exchangeRate, amountBaseCurrency,
+//   description?, notes?, date (YYYY-MM-DD), recurringExpenseId?, recurringIncomeId?, recurringConfirmed?,
+//   debtId?, debtPaymentId?, createdAt (ISO, immutable).
+// - recurringExpenses/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..160), expectedAmount,
+//   currency, categoryId (1..120), paymentMethodId?, dueDay? (int 1..31), active, createdAt (ISO, immutable).
+// - recurringIncome/{docId}: docId == auth.uid + '_' + id, userId (immutable), sourceName (1..160),
+//   expectedAmount, currency, active, createdAt (ISO, immutable).
+// - notifications/{docId}: docId == auth.uid + '_' + id, userId (immutable), key?, title (1..200),
+//   message (1..1000), severity, isRead, actionType?, actionPayload? (validated non-empty map requiring actionType),
+//   expiresAt (ISO), createdAt (ISO, immutable).
+// - achievements/{docId}: docId == auth.uid + '_' + id, userId (immutable), achievementId (immutable, 1..80),
+//   month? (immutable), earnedAt (ISO, immutable).
+// - monthlyExchangeRates/{docId}: docId == auth.uid + '_' + id (where id == YYYY-MM matching year/month),
+//   userId (immutable), year (int 2000..2200, immutable), month (int 1..12, immutable), usdToHnl,
+//   source ('manual'|'snapshot'|'auto'), createdAt (ISO, immutable).
+// - debts/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..120),
+//   type ('credit_card'|'personal_loan'|'auto_loan'|'student_loan'|'medical'|'mortgage'|'other'),
+//   currency ('HNL'|'USD'), originalBalance (0..1000000000), currentBalance (0..1000000000),
+//   apr (0..200), minimumPayment (0..100000000), dueDay? (int 1..31), status ('active'|'paid_off'),
+//   notes? (<= 1000), paidOffAt? (ISO, only when paid_off), createdAt (ISO, immutable), updatedAt (ISO).
+// - debtPayments/{docId}: docId == auth.uid + '_' + id, userId (immutable), debtId (immutable, 1..120),
+//   amountOriginal (> 0..1000000000), currency ('HNL'|'USD'), exchangeRate (> 0..1000),
+//   amountBaseCurrency (0..1000000000), amountAppliedToDebt (0..1000000000),
+//   balanceBefore (0..1000000000), balanceAfter (0..1000000000, <= balanceBefore + 0.01),
+//   date (YYYY-MM-DD), linkedTransactionId? (<= 120), notes? (<= 1000), createdAt (ISO, immutable).
+//
+// Access Matrix (single-owner personal finance workspace):
+// - users/{userId} -> get, delete: owner only; list: denied; create/update: owner only + isValidUser.
+// - All 11 root financial collections -> get, list, delete: owner only (userId == request.auth.uid);
+//   create: owner only + UID-bound docId + isValidX; update: owner only + isValidX + immutable id/userId/createdAt.
+// - Default deny on all other paths.
+//
+// Intentional mutability / architectural notes:
+// - All 10 non-budget root collections bind docId == request.auth.uid + '_' + data.id on create, and
+//   budgets bind docId == data.id == YYYY-MM-<auth.uid>, eliminating cross-user root doc-ID squatting.
+// - transactions.budgetId is verified against YYYY-MM-<auth.uid> with zero lookups, and stays mutable on update
+//   so users can move a transaction's date across months. transactions.debtId/debtPaymentId and
+//   debtPayments.linkedTransactionId stay mutable because deleting a debt unlinks its historical transactions
+//   and deleting a transaction unlinks its corresponding debt payment record.
+// - Cross-doc exists()/get() lookups are omitted because firebaseRepository.save() commits full workspace
+//   snapshots in chunked writeBatches (up to 400 ops), which would exceed Firestore's 20-lookup-per-batch limit.
+// - Variable-length list elements in users.financialGoals (<= 30) and budgets.allocations (<= 100) cannot be
+//   iterated in Firestore Rules CEL; adjustmentHistory is capped at 50 entries in budgetEngine.ts.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    function isIncomingOwner() {
+      return isSignedIn() && request.resource.data.userId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isCurrency(val) {
+      return val is string && (val == 'HNL' || val == 'USD');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.trim().size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isNonNegNumber(val, maxVal) {
+      return val is number && val >= 0 && val <= maxVal;
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() >= 10 && val.size() <= 40
+        && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}.*');
+    }
+
+    function isValidIsoTimestamp(val) {
+      return val is string && val.size() >= 19 && val.size() <= 60
+        && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*');
+    }
+
+    function isOptionalIsoTimestamp(data, field) {
+      return !(field in data) || isValidIsoTimestamp(data[field]);
+    }
+
+    function isValidMonthKey(key, year, month) {
+      return (month < 10 && key == string(year) + '-0' + string(month))
+        || (month >= 10 && key == string(year) + '-' + string(month));
+    }
+
+    function isValidBudgetId(id, userId, year, month) {
+      return (month < 10 && id == string(year) + '-0' + string(month) + '-' + userId)
+        || (month >= 10 && id == string(year) + '-' + string(month) + '-' + userId);
+    }
+
+    function isBudgetDocIdForCaller(budgetId) {
+      return budgetId is string
+        && budgetId.size() == 8 + request.auth.uid.size()
+        && budgetId[0 : 7].matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && budgetId[7 : budgetId.size()] == '-' + request.auth.uid;
+    }
+
+    function isValidDebtPlan(plan) {
+      return plan is map
+        && plan.keys().hasAll(['extraMonthlyPayment', 'updatedAt'])
+        && plan.keys().hasOnly(['extraMonthlyPayment', 'cushionTipDismissed', 'updatedAt'])
+        && isNonNegNumber(plan.extraMonthlyPayment, 100000000)
+        && isOptionalBool(plan, 'cushionTipDismissed')
+        && isValidIsoTimestamp(plan.updatedAt);
+    }
+
+    function isValidActionPayload(p) {
+      return p is map
+        && p.keys().size() > 0
+        && p.keys().hasOnly(['fromCategoryId', 'toCategoryId', 'amount', 'monthKey'])
+        && isOptionalString(p, 'fromCategoryId', 120)
+        && isOptionalString(p, 'toCategoryId', 120)
+        && (!('amount' in p) || isNonNegNumber(p.amount, 1000000000))
+        && isOptionalString(p, 'monthKey', 20);
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+          'id', 'email', 'displayName', 'baseCurrency', 'authProvider', 'theme', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'email', 'displayName', 'baseCurrency', 'language', 'authProvider', 'theme',
+          'country', 'timezone', 'financialGoals', 'onboardingCompleted', 'debtPlan', 'createdAt', 'updatedAt'
+        ])
+        && data.id == userId
+        && data.email is string && data.email.size() <= 320
+        && data.displayName is string && data.displayName.size() <= 120
+        && isCurrency(data.baseCurrency)
+        && (!('language' in data) || data.language in ['en', 'es'])
+        && data.authProvider in ['guest', 'email', 'google', 'apple', 'facebook']
+        && data.theme in ['light', 'dark']
+        && isOptionalString(data, 'country', 100)
+        && isOptionalString(data, 'timezone', 100)
+        && (!('financialGoals' in data) || (data.financialGoals is list && data.financialGoals.size() <= 30))
+        && isOptionalBool(data, 'onboardingCompleted')
+        && (!('debtPlan' in data) || isValidDebtPlan(data.debtPlan))
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'icon', 'color', 'archived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'name', 'icon', 'color', 'isSystem', 'archived', 'archivedAt', 'createdAt', 'updatedAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.name, 100)
+        && isNonEmptyString(data.icon, 60)
+        && isNonEmptyString(data.color, 30)
+        && isOptionalBool(data, 'isSystem')
+        && data.archived is bool
+        && isOptionalIsoTimestamp(data, 'archivedAt')
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidPaymentMethod(data) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'type', 'currency', 'archived', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'name', 'type', 'currency', 'archived', 'archivedAt', 'createdAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.name, 100)
+        && data.type in ['cash', 'debit', 'credit']
+        && isCurrency(data.currency)
+        && data.archived is bool
+        && isOptionalIsoTimestamp(data, 'archivedAt')
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidBudget(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'year', 'month', 'status', 'totalIncome', 'totalAllocated',
+          'totalSpent', 'unallocatedAmount', 'allocations', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'year', 'month', 'status', 'totalIncome', 'totalAllocated',
+          'totalSpent', 'unallocatedAmount', 'allocations', 'activatedAt', 'archivedAt', 'createdAt'
+        ])
+        && isNonEmptyString(data.id, 160)
+        && isNonEmptyString(data.userId, 128)
+        && data.year is int && data.year >= 2000 && data.year <= 2200
+        && data.month is int && data.month >= 1 && data.month <= 12
+        && isValidBudgetId(data.id, data.userId, data.year, data.month)
+        && data.status in ['draft', 'active', 'archived']
+        && isNonNegNumber(data.totalIncome, 1000000000)
+        && isNonNegNumber(data.totalAllocated, 1000000000)
+        && isNonNegNumber(data.totalSpent, 1000000000)
+        && isNonNegNumber(data.unallocatedAmount, 1000000000)
+        && data.allocations is list && data.allocations.size() <= 100
+        && isOptionalIsoTimestamp(data, 'activatedAt')
+        && isOptionalIsoTimestamp(data, 'archivedAt')
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'budgetId', 'type', 'amountOriginal', 'currency',
+          'exchangeRate', 'amountBaseCurrency', 'date', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'budgetId', 'type', 'categoryId', 'paymentMethodId', 'sourceName',
+          'amountOriginal', 'currency', 'exchangeRate', 'amountBaseCurrency', 'description',
+          'notes', 'date', 'recurringExpenseId', 'recurringIncomeId', 'recurringConfirmed',
+          'debtId', 'debtPaymentId', 'createdAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isBudgetDocIdForCaller(data.budgetId)
+        && data.type in ['income', 'expense']
+        && isOptionalString(data, 'categoryId', 120)
+        && isOptionalString(data, 'paymentMethodId', 120)
+        && isOptionalString(data, 'sourceName', 200)
+        && isNonNegNumber(data.amountOriginal, 1000000000)
+        && isCurrency(data.currency)
+        && data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 1000
+        && isNonNegNumber(data.amountBaseCurrency, 1000000000)
+        && isOptionalString(data, 'description', 300)
+        && isOptionalString(data, 'notes', 2000)
+        && isValidDateString(data.date)
+        && isOptionalString(data, 'recurringExpenseId', 120)
+        && isOptionalString(data, 'recurringIncomeId', 120)
+        && isOptionalBool(data, 'recurringConfirmed')
+        && isOptionalString(data, 'debtId', 120)
+        && isOptionalString(data, 'debtPaymentId', 120)
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidRecurringExpense(data) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'expectedAmount', 'currency', 'categoryId', 'active', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'name', 'expectedAmount', 'currency', 'categoryId', 'paymentMethodId', 'dueDay', 'active', 'createdAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.name, 160)
+        && isNonNegNumber(data.expectedAmount, 1000000000)
+        && isCurrency(data.currency)
+        && isNonEmptyString(data.categoryId, 120)
+        && isOptionalString(data, 'paymentMethodId', 120)
+        && (!('dueDay' in data) || (data.dueDay is int && data.dueDay >= 1 && data.dueDay <= 31))
+        && data.active is bool
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidRecurringIncome(data) {
+      return data.keys().hasAll(['id', 'userId', 'sourceName', 'expectedAmount', 'currency', 'active', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'sourceName', 'expectedAmount', 'currency', 'active', 'createdAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.sourceName, 160)
+        && isNonNegNumber(data.expectedAmount, 1000000000)
+        && isCurrency(data.currency)
+        && data.active is bool
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'message', 'severity', 'isRead', 'expiresAt', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'key', 'title', 'message', 'severity', 'isRead', 'actionType', 'actionPayload', 'expiresAt', 'createdAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isOptionalString(data, 'key', 200)
+        && isNonEmptyString(data.title, 200)
+        && isNonEmptyString(data.message, 1000)
+        && data.severity in ['info', 'reminder', 'warning', 'critical']
+        && data.isRead is bool
+        && (!('actionType' in data) || data.actionType in ['reallocate', 'budget', 'recurring', 'transactions', 'debt'])
+        && (!('actionPayload' in data) || ('actionType' in data && isValidActionPayload(data.actionPayload)))
+        && isValidIsoTimestamp(data.expiresAt)
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidAchievement(data) {
+      return data.keys().hasAll(['id', 'userId', 'achievementId', 'earnedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'achievementId', 'month', 'earnedAt'])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.achievementId, 80)
+        && (!('month' in data) || (data.month is string && data.month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')))
+        && isValidIsoTimestamp(data.earnedAt);
+    }
+
+    function isValidMonthlyExchangeRate(data) {
+      return data.keys().hasAll(['id', 'userId', 'year', 'month', 'usdToHnl', 'source', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'year', 'month', 'usdToHnl', 'source', 'createdAt'])
+        && isNonEmptyString(data.id, 40)
+        && isNonEmptyString(data.userId, 128)
+        && data.year is int && data.year >= 2000 && data.year <= 2200
+        && data.month is int && data.month >= 1 && data.month <= 12
+        && isValidMonthKey(data.id, data.year, data.month)
+        && data.usdToHnl is number && data.usdToHnl > 0 && data.usdToHnl <= 1000
+        && data.source in ['manual', 'snapshot', 'auto']
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidDebt(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'name', 'type', 'currency', 'originalBalance',
+          'currentBalance', 'apr', 'minimumPayment', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'name', 'type', 'currency', 'originalBalance', 'currentBalance',
+          'apr', 'minimumPayment', 'dueDay', 'status', 'notes', 'paidOffAt', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.name, 120)
+        && data.type in ['credit_card', 'personal_loan', 'auto_loan', 'student_loan', 'medical', 'mortgage', 'other']
+        && isCurrency(data.currency)
+        && isNonNegNumber(data.originalBalance, 1000000000)
+        && isNonNegNumber(data.currentBalance, 1000000000)
+        && isNonNegNumber(data.apr, 200)
+        && isNonNegNumber(data.minimumPayment, 100000000)
+        && (!('dueDay' in data) || (data.dueDay is int && data.dueDay >= 1 && data.dueDay <= 31))
+        && data.status in ['active', 'paid_off']
+        && (data.status == 'active' || data.currentBalance <= 0.01)
+        && (!('paidOffAt' in data) || data.status == 'paid_off')
+        && isOptionalString(data, 'notes', 1000)
+        && isOptionalIsoTimestamp(data, 'paidOffAt')
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidDebtPayment(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'debtId', 'amountOriginal', 'currency', 'exchangeRate',
+          'amountBaseCurrency', 'amountAppliedToDebt', 'balanceBefore', 'balanceAfter',
+          'date', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'debtId', 'amountOriginal', 'currency', 'exchangeRate',
+          'amountBaseCurrency', 'amountAppliedToDebt', 'balanceBefore', 'balanceAfter',
+          'date', 'linkedTransactionId', 'notes', 'createdAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.debtId, 120)
+        && data.amountOriginal is number && data.amountOriginal > 0 && data.amountOriginal <= 1000000000
+        && isCurrency(data.currency)
+        && data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 1000
+        && isNonNegNumber(data.amountBaseCurrency, 1000000000)
+        && isNonNegNumber(data.amountAppliedToDebt, 1000000000)
+        && isNonNegNumber(data.balanceBefore, 1000000000)
+        && isNonNegNumber(data.balanceAfter, 1000000000)
+        && data.balanceAfter <= data.balanceBefore + 0.01
+        && isValidDateString(data.date)
+        && isOptionalString(data, 'linkedTransactionId', 120)
+        && isOptionalString(data, 'notes', 1000)
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    // User profile — strictly owner-only, collection list denied
+    match /users/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUser(request.resource.data, userId);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+    }
+
+    match /categories/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidCategory(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidCategory(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+    }
+
+    match /paymentMethods/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidPaymentMethod(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidPaymentMethod(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+    }
+
+    match /budgets/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.resource.data.id
+        && isValidBudget(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidBudget(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'year', 'month', 'createdAt']);
+    }
+
+    match /transactions/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidTransaction(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidTransaction(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+    }
+
+    match /recurringExpenses/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidRecurringExpense(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidRecurringExpense(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+    }
+
+    match /recurringIncome/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidRecurringIncome(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidRecurringIncome(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+    }
+
+    match /notifications/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidNotification(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidNotification(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+    }
+
+    match /achievements/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidAchievement(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidAchievement(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'achievementId', 'month', 'earnedAt']);
+    }
+
+    match /monthlyExchangeRates/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidMonthlyExchangeRate(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidMonthlyExchangeRate(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'year', 'month', 'createdAt']);
+    }
+
+    match /debts/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidDebt(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidDebt(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+    }
+
+    match /debtPayments/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidDebtPayment(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidDebtPayment(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'debtId', 'createdAt']);
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

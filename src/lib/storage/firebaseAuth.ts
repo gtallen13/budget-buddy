@@ -1,0 +1,232 @@
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  EmailAuthProvider,
+  GoogleAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  sendPasswordResetEmail,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from "firebase/auth";
+import type { Language } from "@/types/models";
+import { getFirebaseServices } from "./firebaseConfig";
+import { firebaseRepository } from "./firebaseRepository";
+
+export function waitForAuthUser(timeoutMs = 4000): Promise<User | null> {
+  const services = getFirebaseServices();
+  if (!services) return Promise.resolve(null);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(services.auth.currentUser);
+      }
+    }, timeoutMs);
+
+    const unsub = onAuthStateChanged(services.auth, (user) => {
+      unsub();
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        resolve(user);
+      }
+    });
+  });
+}
+
+export async function firebaseSignInWithGoogle(): Promise<User> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  const cred = await signInWithPopup(services.auth, provider);
+  return cred.user;
+}
+
+export async function firebaseRegisterWithEmail(
+  email: string,
+  password: string,
+  displayName?: string
+): Promise<User> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  const cred = await createUserWithEmailAndPassword(services.auth, email.trim(), password);
+  if (displayName?.trim()) {
+    await updateProfile(cred.user, { displayName: displayName.trim() });
+  }
+  return cred.user;
+}
+
+export async function firebaseSignInWithEmail(
+  email: string,
+  password: string
+): Promise<User> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  const cred = await signInWithEmailAndPassword(services.auth, email.trim(), password);
+  return cred.user;
+}
+
+export async function firebaseSendPasswordReset(email: string): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  await sendPasswordResetEmail(services.auth, email.trim());
+}
+
+export async function firebaseSignInGuest(): Promise<User> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  const cred = await signInAnonymously(services.auth);
+  return cred.user;
+}
+
+export async function firebaseUpgradeWithGoogle(): Promise<User> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+
+  if (services.auth.currentUser && services.auth.currentUser.isAnonymous) {
+    const cred = await linkWithPopup(services.auth.currentUser, provider);
+    return cred.user;
+  }
+  const cred = await signInWithPopup(services.auth, provider);
+  return cred.user;
+}
+
+export async function firebaseUpgradeWithEmail(
+  email: string,
+  password: string,
+  displayName?: string
+): Promise<User> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+
+  if (services.auth.currentUser && services.auth.currentUser.isAnonymous) {
+    const credential = EmailAuthProvider.credential(email.trim(), password);
+    const cred = await linkWithCredential(services.auth.currentUser, credential);
+    if (displayName?.trim()) {
+      await updateProfile(cred.user, { displayName: displayName.trim() });
+    }
+    return cred.user;
+  }
+  return firebaseRegisterWithEmail(email, password, displayName);
+}
+
+export async function firebaseSignOut(): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) return;
+  await signOut(services.auth);
+}
+
+/**
+ * Deletes the authenticated Firebase user and all their Cloud Firestore data
+ * using native Firebase re-authentication:
+ * - Google users re-confirm via Google popup
+ * - Email/Password users re-confirm via their password
+ * - Anonymous guests delete directly without re-authentication
+ */
+export async function firebaseReauthenticateAndDelete(params: {
+  password?: string;
+}): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  const user = services.auth.currentUser;
+  if (!user) return;
+
+  if (!user.isAnonymous) {
+    const providerIds = user.providerData.map((p) => p.providerId);
+    if (providerIds.includes("google.com")) {
+      const provider = new GoogleAuthProvider();
+      await reauthenticateWithPopup(user, provider);
+    } else if (providerIds.includes("password")) {
+      if (!user.email || !params.password) {
+        const err = new Error("Password required") as Error & { code?: string };
+        err.code = "auth/missing-password";
+        throw err;
+      }
+      const credential = EmailAuthProvider.credential(user.email, params.password);
+      await reauthenticateWithCredential(user, credential);
+    }
+  }
+
+  // Delete all Firestore documents while request.auth.uid is still valid
+  await firebaseRepository.deleteAllUserData(user.uid);
+  // Then permanently delete the Firebase Auth account
+  await deleteUser(user);
+}
+
+export function getFirebaseCurrentUser(): User | null {
+  return getFirebaseServices()?.auth.currentUser ?? null;
+}
+
+export function mapFirebaseAuthError(error: unknown, lang: Language): string {
+  const isEs = lang === "es";
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code)
+      : "";
+
+  switch (code) {
+    case "auth/invalid-credential":
+    case "auth/wrong-password":
+      return isEs
+        ? "Correo o contraseña incorrectos."
+        : "Incorrect email or password.";
+    case "auth/missing-password":
+      return isEs
+        ? "Por favor ingresa tu contraseña para continuar."
+        : "Please enter your password to continue.";
+    case "auth/user-not-found":
+      return isEs
+        ? "No encontramos una cuenta con ese correo."
+        : "We couldn't find an account with that email.";
+    case "auth/email-already-in-use":
+    case "auth/credential-already-in-use":
+      return isEs
+        ? "Ese correo ya está registrado. Intenta iniciar sesión."
+        : "That email is already registered. Try signing in instead.";
+    case "auth/weak-password":
+      return isEs
+        ? "La contraseña debe tener al menos 6 caracteres."
+        : "Password must be at least 6 characters long.";
+    case "auth/invalid-email":
+      return isEs
+        ? "Por favor ingresa un correo electrónico válido."
+        : "Please enter a valid email address.";
+    case "auth/popup-closed-by-user":
+      return isEs
+        ? "Se cerró la ventana antes de completar la verificación."
+        : "The sign-in window was closed before finishing.";
+    case "auth/popup-blocked":
+      return isEs
+        ? "Tu navegador bloqueó la ventana emergente. Permite ventanas emergentes e intenta de nuevo."
+        : "Your browser blocked the pop-up. Allow pop-ups and try again.";
+    case "auth/network-request-failed":
+      return isEs
+        ? "Error de conexión. Revisa tu internet e intenta de nuevo."
+        : "Network error. Check your internet connection and try again.";
+    case "auth/too-many-requests":
+      return isEs
+        ? "Demasiados intentos. Espera un momento e intenta de nuevo."
+        : "Too many attempts. Please wait a moment and try again.";
+    case "auth/requires-recent-login":
+      return isEs
+        ? "Por seguridad, vuelve a verificar tu cuenta antes de continuar."
+        : "For your security, please verify your account again before continuing.";
+    default:
+      return isEs
+        ? "No se pudo completar la acción. Intenta de nuevo."
+        : "Could not complete this action. Please try again.";
+  }
+}
