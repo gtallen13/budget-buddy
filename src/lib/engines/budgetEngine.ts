@@ -58,14 +58,14 @@ export interface ComputedBudgetTotals {
 
 export function isUnallocatedCategory(cat?: Category | null): boolean {
   if (!cat) return false;
-  return Boolean(cat.isSystem) || cat.name.trim().toLowerCase() === "unallocated";
+  return Boolean(cat.isSystem) || (cat.name ?? "").trim().toLowerCase() === "unallocated";
 }
 
 export function isSavingsCategory(cat?: Category | null): boolean {
   if (!cat || isUnallocatedCategory(cat)) return false;
   if (cat.kind === "savings") return true;
   if (cat.kind === "expense") return false;
-  const n = cat.name.trim().toLowerCase();
+  const n = (cat.name ?? "").trim().toLowerCase();
   return n === "savings" || n === "ahorro";
 }
 
@@ -87,7 +87,7 @@ export function getEffectiveTransactionType(
 
 export function isOtherCategory(cat?: Category | null): boolean {
   if (!cat) return false;
-  const n = cat.name.trim().toLowerCase();
+  const n = (cat.name ?? "").trim().toLowerCase();
   return n === "other" || n === "otros";
 }
 
@@ -133,7 +133,7 @@ export function getMonthTransactions(
 ): Transaction[] {
   const prefix = getMonthKey(year, month);
   return transactions.filter(
-    (t) => t.budgetId === budgetId || t.date.slice(0, 7) === prefix
+    (t) => t.budgetId === budgetId || (t.date ?? "").slice(0, 7) === prefix
   );
 }
 

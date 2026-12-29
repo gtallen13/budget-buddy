@@ -63,6 +63,7 @@ export function BudgetWheelChart({
               paddingAngle={2.5}
               cornerRadius={6}
               stroke="none"
+              isAnimationActive={false}
             >
               {activeSlices.map((entry) => (
                 <Cell key={entry.id} fill={entry.color} />

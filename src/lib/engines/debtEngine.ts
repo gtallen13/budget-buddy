@@ -108,11 +108,11 @@ export function getDefaultCategoryIdForDebtType(
   const active = categories.filter((c) => !c.archived && !c.isSystem);
   const meta = DEBT_TYPE_META[type];
   const exact = active.find(
-    (c) => c.name.trim().toLowerCase() === meta.defaultCategoryName.toLowerCase()
+    (c) => (c.name ?? "").trim().toLowerCase() === meta.defaultCategoryName.toLowerCase()
   );
   if (exact) return exact.id;
   const other = active.find((c) => {
-    const n = c.name.trim().toLowerCase();
+    const n = (c.name ?? "").trim().toLowerCase();
     return n === "other" || n === "otros";
   });
   return other?.id ?? active[0]?.id;
@@ -130,7 +130,7 @@ export function sortDebtsForSnowball(
       const balB = convertCurrency(b.currentBalance, b.currency, baseCurrency, usdToHnl);
       if (Math.abs(balA - balB) > 0.01) return balA - balB;
       if (Math.abs(b.apr - a.apr) > 0.01) return b.apr - a.apr;
-      return a.createdAt.localeCompare(b.createdAt);
+      return (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
     });
 }
 

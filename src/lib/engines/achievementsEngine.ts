@@ -218,7 +218,7 @@ export function evaluateAchievements(params: {
       unlock("under_budget", monthKey);
     }
 
-    const activeDays = new Set(monthTxs.map((t) => t.date.slice(0, 10))).size;
+    const activeDays = new Set(monthTxs.map((t) => (t.date ?? "").slice(0, 10)).filter(Boolean)).size;
     if (activeDays >= 7) {
       unlock("streak_7_days", monthKey);
     }

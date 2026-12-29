@@ -259,7 +259,7 @@ export function syncNotifications(params: {
       const daysUntilDue = debt.dueDay - currentDay;
       if (daysUntilDue < -1 || daysUntilDue > 5) continue;
       const paidThisMonth = debtPayments.some(
-        (p) => p.debtId === debt.id && p.date.slice(0, 7) === activeMonthKey
+        (p) => p.debtId === debt.id && (p.date ?? "").slice(0, 7) === activeMonthKey
       );
       if (paidThisMonth) continue;
       upsert(`debt_due_${activeMonthKey}_${debt.id}`, {
@@ -288,6 +288,6 @@ export function syncNotifications(params: {
   return [...generated, ...manual].sort((a, b) => {
     const rankDiff = severityRank[a.severity] - severityRank[b.severity];
     if (rankDiff !== 0) return rankDiff;
-    return b.createdAt.localeCompare(a.createdAt);
+    return (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
   });
 }

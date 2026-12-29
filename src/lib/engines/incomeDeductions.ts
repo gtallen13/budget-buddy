@@ -51,7 +51,7 @@ export function sanitizeDeductions(deductions?: IncomeDeduction[]): IncomeDeduct
   const cleaned: IncomeDeduction[] = [];
   for (const item of deductions) {
     if (cleaned.length >= MAX_INCOME_DEDUCTIONS) break;
-    const name = item.name.trim().slice(0, 120);
+    const name = (item.name ?? "").trim().slice(0, 120);
     const rawValue = Number(item.value);
     if (!name || !Number.isFinite(rawValue) || rawValue <= 0) continue;
     const mode: DeductionMode = item.mode === "percentage" ? "percentage" : "fixed";
