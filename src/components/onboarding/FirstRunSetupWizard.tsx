@@ -7,8 +7,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  Percent,
   Plus,
   Repeat,
   Trash2,
@@ -51,7 +50,6 @@ interface IncomeRow {
   amountText: string;
   currency: Currency;
   deductions: DeductionDraft[];
-  showDeductions: boolean;
 }
 
 interface ExpenseRow {
@@ -87,7 +85,7 @@ export function FirstRunSetupWizard() {
   const initialName = workspace?.user.displayName ?? "";
   const isGenericName = ["friend", "amigo", ""].includes(initialName.trim().toLowerCase());
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [saving, setSaving] = useState(false);
 
   const [displayName, setDisplayName] = useState(isGenericName ? "" : initialName);
@@ -100,7 +98,6 @@ export function FirstRunSetupWizard() {
       amountText: "",
       currency: initialCurrency,
       deductions: [],
-      showDeductions: false,
     },
   ]);
 
@@ -178,6 +175,18 @@ export function FirstRunSetupWizard() {
   );
   const leftToBudgetBase = round2(totalIncomeBase - totalExpensesBase);
   const hasAnyItems = validIncome.length > 0 || validExpenses.length > 0;
+  const validIncomeRows = incomeRows.filter((r) => {
+    const n = Number(r.amountText);
+    return r.sourceName.trim().length > 0 && Number.isFinite(n) && n > 0;
+  });
+  const hasAnyDeductions = validIncomeEntries.some((e) => e.breakdown.items.length > 0);
+
+  const goToStep = (next: 1 | 2 | 3 | 4) => {
+    setStep(next);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
 
   const addIncomePreset = (presetName: string) => {
     const localized = translateIncomePresetName(presetName, language);
@@ -199,7 +208,6 @@ export function FirstRunSetupWizard() {
           amountText: "",
           currency: baseCurrency,
           deductions: [],
-          showDeductions: false,
         },
       ]);
     }
@@ -214,7 +222,6 @@ export function FirstRunSetupWizard() {
         amountText: "",
         currency: baseCurrency,
         deductions: [],
-        showDeductions: false,
       },
     ]);
   };
@@ -347,11 +354,11 @@ export function FirstRunSetupWizard() {
         {/* Step Progress */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs font-semibold text-[var(--muted)]">
-            <span>{t("setup.stepCounter", { current: step, total: 3 })}</span>
-            <span>{Math.round((step / 3) * 100)}%</span>
+            <span>{t("setup.stepCounter", { current: step, total: 4 })}</span>
+            <span>{Math.round((step / 4) * 100)}%</span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {[1, 2, 3].map((idx) => (
+          <div className="grid grid-cols-4 gap-1.5">
+            {[1, 2, 3, 4].map((idx) => (
               <span
                 key={idx}
                 className={cn(
@@ -506,38 +513,23 @@ export function FirstRunSetupWizard() {
                       />
                     </div>
 
-                    {/* Optional Payroll Deductions Toggle */}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateIncomeRow(row.rowId, { showDeductions: !row.showDeductions })
-                      }
-                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-[11px] font-semibold text-[#6D28D9] dark:text-purple-300 hover:bg-purple-50/70 dark:hover:bg-purple-500/10 transition-colors cursor-pointer"
-                    >
-                      <span className="truncate tabular-nums">
-                        {hasRowDeds
-                          ? `${t("ded.toggleSummary", {
-                              count: cleanRowDeds.length,
-                              deductions: formatCurrency(rowBreakdown.totalDeductions, row.currency),
-                              net: formatCurrency(rowBreakdown.netAmount, row.currency),
-                            })} · ${t("ded.edit")}`
-                          : `+ ${t("ded.toggleAdd")}`}
-                      </span>
-                      {row.showDeductions ? (
-                        <ChevronUp className="h-3.5 w-3.5 shrink-0" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                    </button>
-
-                    {row.showDeductions && (
-                      <IncomeDeductionsEditor
-                        compact
-                        grossAmount={safeGross}
-                        currency={row.currency}
-                        drafts={row.deductions}
-                        onChange={(next) => updateIncomeRow(row.rowId, { deductions: next })}
-                      />
+                    {hasRowDeds && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-purple-50/80 dark:bg-purple-500/15 border border-purple-200/70 dark:border-purple-500/30 px-2.5 py-1.5 text-[11px]">
+                        <span className="font-semibold text-[#6D28D9] dark:text-purple-200 tabular-nums">
+                          {t("ded.toggleSummary", {
+                            count: cleanRowDeds.length,
+                            deductions: formatCurrency(rowBreakdown.totalDeductions, row.currency),
+                            net: formatCurrency(rowBreakdown.netAmount, row.currency),
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => goToStep(2)}
+                          className="font-bold text-[#6D28D9] dark:text-purple-200 hover:underline cursor-pointer shrink-0"
+                        >
+                          {t("setup.editDeductionsStep2")}
+                        </button>
+                      </div>
                     )}
                   </div>
                 );
@@ -554,6 +546,10 @@ export function FirstRunSetupWizard() {
                 {t("setup.addIncomeRow")}
               </Button>
             </div>
+
+            <p className="text-[11px] font-medium text-[var(--muted)] leading-relaxed">
+              {t("setup.incomeAmountHint")}
+            </p>
 
             {/* Live Income Total */}
             <div className="rounded-2xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/30 px-4 py-3 space-y-1">
@@ -579,15 +575,137 @@ export function FirstRunSetupWizard() {
               {t("setup.irregularHint")}
             </p>
 
-            <Button fullWidth size="lg" variant="success" onClick={() => setStep(2)}>
-              {t("setup.nextExpenses")}
+            <Button fullWidth size="lg" variant="success" onClick={() => goToStep(2)}>
+              {t("setup.nextDeductions")}
               <ArrowRight className="h-4 w-4" />
             </Button>
           </Card>
         )}
 
-        {/* STEP 2: Recurring Expenses (NO hidden fake amounts) */}
+        {/* STEP 2: Dedicated Automatic Payroll Deductions */}
         {step === 2 && (
+          <Card padding="lg" className="space-y-5">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-purple-100 text-[#6D28D9] dark:bg-purple-500/20 dark:text-purple-300">
+                <Percent className="h-6 w-6" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="font-display text-xl font-bold text-[var(--text)] leading-snug">
+                  {t("setup.dedStepTitle")}
+                </h1>
+                <p className="mt-1 text-xs sm:text-sm text-[var(--muted)] leading-relaxed">
+                  {t("setup.dedStepSubtitle")}
+                </p>
+              </div>
+            </div>
+
+            {validIncomeRows.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface-subtle)]/50 p-5 text-center space-y-3">
+                <p className="text-sm font-semibold text-[var(--text)]">
+                  {t("setup.dedEmptyTitle")}
+                </p>
+                <p className="text-xs text-[var(--muted)] leading-relaxed">
+                  {t("setup.dedEmptyDesc")}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => goToStep(1)}
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  {t("setup.dedBackToIncome")}
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {validIncomeRows.map((row) => {
+                  const grossNum = Number(row.amountText);
+                  const cleanRowDeds = deductionDraftsToModels(row.deductions);
+                  const rowBreakdown = computeIncomeBreakdown(grossNum, cleanRowDeds);
+                  return (
+                    <div
+                      key={row.rowId}
+                      className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[var(--text)] truncate">
+                            {row.sourceName.trim()}
+                          </p>
+                          <p className="text-xs text-[var(--muted)] tabular-nums">
+                            {t("setup.dedPreTaxTag")}: {formatCurrency(grossNum, row.currency)}
+                          </p>
+                        </div>
+                        {cleanRowDeds.length > 0 && (
+                          <span className="inline-flex items-center rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 px-2.5 py-1 text-[11px] font-bold text-[#10B981] tabular-nums shrink-0">
+                            {t("ri.netTag")}: {formatCurrency(rowBreakdown.netAmount, row.currency)}
+                          </span>
+                        )}
+                      </div>
+
+                      <IncomeDeductionsEditor
+                        compact
+                        grossAmount={grossNum}
+                        currency={row.currency}
+                        drafts={row.deductions}
+                        onChange={(next) => updateIncomeRow(row.rowId, { deductions: next })}
+                      />
+                    </div>
+                  );
+                })}
+
+                <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
+                  <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                    <div>
+                      <p className="text-[10px] font-medium text-[var(--muted)]">
+                        {t("setup.summaryGross")}
+                      </p>
+                      <p className="font-display text-xs sm:text-sm font-bold text-[var(--text)]">
+                        {formatCurrency(totalGrossIncomeBase, baseCurrency)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-medium text-[var(--muted)]">
+                        {t("setup.summaryDeductions")}
+                      </p>
+                      <p className="font-display text-xs sm:text-sm font-bold text-[#EF4444]">
+                        -{formatCurrency(totalDeductionsBase, baseCurrency)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-medium text-[var(--muted)]">
+                        {t("setup.summaryNetIncome")}
+                      </p>
+                      <p className="font-display text-xs sm:text-sm font-bold text-[#10B981]">
+                        {formatCurrency(totalIncomeBase, baseCurrency)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5">
+              <Button variant="secondary" onClick={() => goToStep(1)}>
+                <ArrowLeft className="h-4 w-4" />
+                {t("common.back")}
+              </Button>
+              <Button
+                fullWidth
+                size="lg"
+                variant={hasAnyDeductions ? "success" : "primary"}
+                onClick={() => goToStep(3)}
+              >
+                {hasAnyDeductions ? t("setup.nextExpenses") : t("setup.skipDeductionsNext")}
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {/* STEP 3: Recurring Expenses (NO hidden fake amounts) */}
+        {step === 3 && (
           <Card padding="lg" className="space-y-5">
             <div className="flex items-start gap-3">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-purple-100 text-[#6D28D9] dark:bg-purple-500/20 dark:text-purple-300">
@@ -784,6 +902,14 @@ export function FirstRunSetupWizard() {
                   </p>
                 </div>
               </div>
+              {totalDeductionsBase > 0 && (
+                <p className="text-[11px] font-medium text-[var(--muted)] text-center tabular-nums">
+                  {t("setup.totalGrossDedLine", {
+                    gross: formatCurrency(totalGrossIncomeBase, baseCurrency),
+                    deductions: formatCurrency(totalDeductionsBase, baseCurrency),
+                  })}
+                </p>
+              )}
               {totalIncomeBase > 0 && leftToBudgetBase < 0 && (
                 <p className="flex items-start gap-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 pt-1">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[#F59E0B]" />
@@ -793,11 +919,11 @@ export function FirstRunSetupWizard() {
             </div>
 
             <div className="flex items-center gap-2.5">
-              <Button variant="secondary" onClick={() => setStep(1)}>
+              <Button variant="secondary" onClick={() => goToStep(2)}>
                 <ArrowLeft className="h-4 w-4" />
                 {t("common.back")}
               </Button>
-              <Button fullWidth size="lg" onClick={() => setStep(3)}>
+              <Button fullWidth size="lg" onClick={() => goToStep(4)}>
                 {t("setup.nextReview")}
                 <ArrowRight className="h-4 w-4" />
               </Button>
@@ -805,8 +931,8 @@ export function FirstRunSetupWizard() {
           </Card>
         )}
 
-        {/* STEP 3: Review & Apply */}
-        {step === 3 && (
+        {/* STEP 4: Review & Apply */}
+        {step === 4 && (
           <Card padding="lg" className="space-y-5">
             <div className="flex items-start gap-3">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-[#10B981] dark:bg-emerald-500/20">
@@ -832,6 +958,14 @@ export function FirstRunSetupWizard() {
                     {formatCurrency(totalIncomeBase, baseCurrency)}
                   </span>
                 </div>
+                {totalDeductionsBase > 0 && (
+                  <p className="text-[11px] font-medium text-[var(--muted)] tabular-nums">
+                    {t("setup.totalGrossDedLine", {
+                      gross: formatCurrency(totalGrossIncomeBase, baseCurrency),
+                      deductions: formatCurrency(totalDeductionsBase, baseCurrency),
+                    })}
+                  </p>
+                )}
                 {validIncomeEntries.length === 0 ? (
                   <p className="text-xs text-[var(--muted)]">{t("setup.noneAdded")}</p>
                 ) : (
@@ -981,7 +1115,7 @@ export function FirstRunSetupWizard() {
             )}
 
             <div className="flex items-center gap-2.5">
-              <Button variant="secondary" onClick={() => setStep(2)}>
+              <Button variant="secondary" onClick={() => goToStep(3)}>
                 <ArrowLeft className="h-4 w-4" />
                 {t("common.back")}
               </Button>

@@ -106,7 +106,7 @@ const en = {
   "onb.slide1Fun": "Fun 25%",
   "onb.slide2Title": "Create Your Monthly Budget",
   "onb.slide2Message":
-    "Add your income, allocate your budget across categories, and instantly visualize your plan with the Budget Wheel.",
+    "Add your income (with optional payroll deductions), allocate your budget across categories, and instantly visualize your plan with the Budget Wheel.",
   "onb.slide2TotalIncome": "Total Income",
   "onb.slide3Title": "Track Progress",
   "onb.slide3Message":
@@ -168,7 +168,7 @@ const en = {
     "Want a category like Pets or School? Tap Categories. Want to add your own bank cards or cash? Tap Payment Methods right here in Profile.",
   "tut.step7Title": "Update Monthly Income & Bills Anytime!",
   "tut.step7Body":
-    "Tap Recurring Income to adjust your salary or extra income, and Recurring Expenses for fixed bills like rent, electricity, or internet. Open this tour anytime from the ? button at the top!",
+    "Tap Recurring Income to adjust your salary, automatic payroll deductions (taxes, insurance, IHSS), or extra income, and Recurring Expenses for fixed bills like rent, electricity, or internet. Open this tour anytime from the ? button at the top!",
   "tut.finishTour": "Finish & Go Home",
   "tut.exitTour": "Exit tour",
 
@@ -829,23 +829,39 @@ const en = {
   "dash.incomePromptBadge": "Step 1",
   "dash.incomePromptTitle": "Start by adding your income",
   "dash.incomePromptDesc":
-    "Every great budget begins with what comes in. Add your income for this month or set up your recurring salary and fixed bills.",
+    "Every great budget begins with what comes in. Add your income for this month or set up your recurring salary with automatic payroll deductions and fixed bills.",
   "dash.incomePromptAddNow": "Add Income Now",
   "dash.incomePromptRecInc": "Recurring Income",
   "dash.incomePromptRecExp": "Recurring Expenses",
 
-  // Unified 3-Step Income-First Setup Wizard
+  // Unified 4-Step Income-First Setup Wizard
   "setup.stepCounter": "Step {current} of {total}",
   "setup.skip": "Skip setup",
   "setup.step1Title": "First, add your recurring income",
   "setup.step1Subtitle":
-    "Zero-based budgeting starts with knowing what comes in each month. Enter pre-tax pay and optional deductions, or your take-home amount.",
+    "Zero-based budgeting starts with knowing what comes in each month. Enter your pre-tax (gross) or take-home pay — you'll be able to add automatic payroll deductions on the next step.",
   "setup.nameLabel": "Your Name",
   "setup.namePlaceholder": "Alex",
   "setup.baseCurrency": "Base Currency",
   "setup.presetsLabel": "Quick add common income sources",
   "setup.sourceNamePlaceholder": "e.g. Salary, Freelance",
   "setup.addIncomeRow": "Add another income source",
+  "setup.incomeAmountHint":
+    "Enter your pre-tax pay if you have payroll deductions (configured on Step 2), or your net take-home pay.",
+  "setup.editDeductionsStep2": "Edit in Step 2",
+  "setup.nextDeductions": "Next: Payroll Deductions",
+  "setup.dedStepTitle": "Do you have automatic payroll deductions?",
+  "setup.dedStepSubtitle":
+    "Add taxes, insurance, IHSS, or pension as a % of your gross pay or a fixed amount so we budget your real take-home pay automatically.",
+  "setup.dedPreTaxTag": "Pre-tax",
+  "setup.dedEmptyTitle": "No recurring income added yet",
+  "setup.dedEmptyDesc":
+    "To auto-calculate payroll deductions like insurance or taxes, go back to Step 1 and enter your gross salary — or continue now and configure them anytime in Profile → Recurring Income.",
+  "setup.dedBackToIncome": "Add Income in Step 1",
+  "setup.skipDeductionsNext": "No deductions — Next: Bills",
+  "setup.summaryGross": "Pre-tax",
+  "setup.summaryDeductions": "Deductions",
+  "setup.summaryNetIncome": "Net to Budget",
   "setup.totalMonthlyIncome": "Total monthly net income (to budget)",
   "setup.totalGrossDedLine": "Pre-tax: {gross} · Deductions: -{deductions}",
   "setup.irregularHint":
@@ -1007,7 +1023,7 @@ const es: Record<TranslationKey, string> = {
   "onb.slide1Fun": "Ocio 25%",
   "onb.slide2Title": "Crea tu presupuesto mensual",
   "onb.slide2Message":
-    "Agrega tus ingresos, asigna tu dinero por categorías y visualiza tu plan al instante con la Rueda de Presupuesto.",
+    "Agrega tus ingresos (con deducciones de planilla opcionales), asigna tu dinero por categorías y visualiza tu plan al instante con la Rueda de Presupuesto.",
   "onb.slide2TotalIncome": "Ingreso total",
   "onb.slide3Title": "Sigue tu progreso",
   "onb.slide3Message":
@@ -1071,7 +1087,7 @@ const es: Record<TranslationKey, string> = {
     "¿Quieres una categoría como Mascotas o Escuela? Toca Categorías. ¿Quieres agregar tus tarjetas o efectivo? Toca Métodos de pago aquí en tu Perfil.",
   "tut.step7Title": "¡Actualiza ingresos y pagos fijos cuando quieras!",
   "tut.step7Body":
-    "Toca Ingresos recurrentes para ajustar tu salario o ingresos extra, y Gastos recurrentes para pagos fijos como alquiler, luz o internet. ¡Abre esta guía cuando quieras en el botón ? arriba!",
+    "Toca Ingresos recurrentes para ajustar tu salario, deducciones automáticas de planilla (impuestos, seguro, IHSS) o ingresos extra, y Gastos recurrentes para pagos fijos como alquiler, luz o internet. ¡Abre esta guía cuando quieras en el botón ? arriba!",
   "tut.finishTour": "Terminar e ir al inicio",
   "tut.exitTour": "Salir",
 
@@ -1734,23 +1750,39 @@ const es: Record<TranslationKey, string> = {
   "dash.incomePromptBadge": "Paso 1",
   "dash.incomePromptTitle": "Empieza agregando tus ingresos",
   "dash.incomePromptDesc":
-    "Todo buen presupuesto inicia con lo que entra cada mes. Agrega tus ingresos ahora o configura tu salario y pagos fijos.",
+    "Todo buen presupuesto inicia con lo que entra cada mes. Agrega tus ingresos ahora o configura tu salario recurrente con deducciones automáticas de planilla y pagos fijos.",
   "dash.incomePromptAddNow": "Agregar ingreso ahora",
   "dash.incomePromptRecInc": "Ingresos recurrentes",
   "dash.incomePromptRecExp": "Gastos recurrentes",
 
-  // Unified 3-Step Income-First Setup Wizard
+  // Unified 4-Step Income-First Setup Wizard
   "setup.stepCounter": "Paso {current} de {total}",
   "setup.skip": "Omitir",
   "setup.step1Title": "Primero, agrega tus ingresos recurrentes",
   "setup.step1Subtitle":
-    "El presupuesto base cero empieza sabiendo cuánto dinero entra cada mes. Ingresa tu pago bruto y deducciones opcionales, o tu monto neto.",
+    "El presupuesto base cero empieza sabiendo cuánto entra cada mes. Ingresa tu salario bruto (antes de impuestos) o tu pago neto — en el siguiente paso podrás agregar deducciones automáticas de planilla.",
   "setup.nameLabel": "Tu nombre",
   "setup.namePlaceholder": "Alex",
   "setup.baseCurrency": "Moneda principal",
   "setup.presetsLabel": "Agregar rápido fuentes comunes de ingreso",
   "setup.sourceNamePlaceholder": "ej. Salario, Freelance",
   "setup.addIncomeRow": "Agregar otra fuente de ingreso",
+  "setup.incomeAmountHint":
+    "Ingresa tu pago bruto si tienes deducciones de planilla (se configuran en el Paso 2), o tu pago neto.",
+  "setup.editDeductionsStep2": "Editar en Paso 2",
+  "setup.nextDeductions": "Siguiente: Deducciones de planilla",
+  "setup.dedStepTitle": "¿Tienes deducciones automáticas de planilla?",
+  "setup.dedStepSubtitle":
+    "Agrega impuestos, seguro, IHSS o pensión como % de tu pago bruto o como monto fijo para calcular automáticamente tu ingreso neto real.",
+  "setup.dedPreTaxTag": "Bruto",
+  "setup.dedEmptyTitle": "Aún no has agregado ingresos recurrentes",
+  "setup.dedEmptyDesc":
+    "Para calcular automáticamente deducciones como seguro o impuestos, vuelve al Paso 1 e ingresa tu salario bruto — o continúa ahora y configúralas luego en Perfil → Ingresos recurrentes.",
+  "setup.dedBackToIncome": "Agregar ingreso en Paso 1",
+  "setup.skipDeductionsNext": "Sin deducciones — Siguiente: Gastos",
+  "setup.summaryGross": "Bruto",
+  "setup.summaryDeductions": "Deducciones",
+  "setup.summaryNetIncome": "Neto a presupuestar",
   "setup.totalMonthlyIncome": "Total mensual de ingresos netos (para presupuestar)",
   "setup.totalGrossDedLine": "Bruto: {gross} · Deducciones: -{deductions}",
   "setup.irregularHint":
