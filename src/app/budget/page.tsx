@@ -440,105 +440,138 @@ export default function BudgetPage() {
                 </Button>
               </div>
 
-              <div className="space-y-4">
-                {totals.categorySummaries.map((s) => {
-                  const cat = catMap.get(s.categoryId);
-                  const allocObj = activeBudget?.allocations.find(
-                    (a) => a.categoryId === s.categoryId
-                  );
-                  const isCompleted =
-                    !s.isOverBudget && s.allocated > 0 && Math.abs(s.remaining) < 0.01;
-                  const pctClamped = Math.min(100, Math.max(0, s.percentUsed));
-                  return (
-                    <div key={s.categoryId} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <CategoryIcon
-                            icon={cat?.icon ?? "tag"}
-                            color={cat?.color ?? "#64748B"}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-[var(--text)]">
-                              {translateCategoryName(cat?.name ?? "Category", language)}
-                            </p>
-                            <p className="text-[11px] text-[var(--muted)] tabular-nums">
-                              {t("bud.weeklyGoal", {
-                                amount: formatCurrency(s.weeklyTarget, baseCurrency),
-                              })}
-                            </p>
-                          </div>
-                        </div>
+              <div className="space-y-5">
+                {(() => {
+                  const savingsSummaries = totals.categorySummaries.filter((s) => s.kind === "savings");
+                  const expenseSummaries = totals.categorySummaries.filter((s) => s.kind === "expense");
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <div className="text-right tabular-nums">
-                            <p className="text-xs font-bold text-[var(--text)]">
-                              {formatCurrency(s.spent, baseCurrency)}{" "}
-                              <span className="font-normal text-[var(--muted)]">
-                                / {formatCurrency(s.allocated, baseCurrency)}
-                              </span>
-                            </p>
-                            <p
-                              className={cn(
-                                "text-[11px] font-semibold",
-                                s.isOverBudget
-                                  ? "text-[#EF4444]"
-                                  : isCompleted
-                                    ? "text-[#10B981]"
-                                    : s.percentUsed >= 85
-                                      ? "text-[#F59E0B]"
-                                      : "text-[#10B981]"
-                              )}
-                            >
-                              {s.isOverBudget
-                                ? t("bud.overBy", {
-                                    amount: formatCurrency(s.exceededBy, baseCurrency),
-                                  })
-                                : isCompleted
-                                  ? t("bud.completed100")
-                                  : t("bud.left", {
-                                      amount: formatCurrency(s.remaining, baseCurrency),
-                                    })}
-                            </p>
+                  const renderSummaryRow = (s: (typeof totals.categorySummaries)[number]) => {
+                    const cat = catMap.get(s.categoryId);
+                    const allocObj = activeBudget?.allocations.find(
+                      (a) => a.categoryId === s.categoryId
+                    );
+                    const isSavings = s.kind === "savings";
+                    const isCompleted =
+                      !s.isOverBudget && s.allocated > 0 && Math.abs(s.remaining) < 0.01;
+                    const pctClamped = Math.min(100, Math.max(0, s.percentUsed));
+                    return (
+                      <div key={s.categoryId} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <CategoryIcon
+                              icon={cat?.icon ?? "tag"}
+                              color={cat?.color ?? "#64748B"}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-[var(--text)]">
+                                {translateCategoryName(cat?.name ?? "Category", language)}
+                              </p>
+                              <p className="text-[11px] text-[var(--muted)] tabular-nums">
+                                {t("bud.weeklyGoal", {
+                                  amount: formatCurrency(s.weeklyTarget, baseCurrency),
+                                })}
+                              </p>
+                            </div>
                           </div>
-                          {allocObj && allocObj.adjustmentHistory.length > 0 && (
-                            <Tooltip text={t("btip.viewHistory")}>
-                              <button
-                                type="button"
-                                onClick={() => setHistoryModalCatId(s.categoryId)}
-                                aria-label={t("btip.viewHistory")}
-                                className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right tabular-nums">
+                              <p className="text-xs font-bold text-[var(--text)]">
+                                {formatCurrency(s.spent, baseCurrency)}{" "}
+                                <span className="font-normal text-[var(--muted)]">
+                                  / {formatCurrency(s.allocated, baseCurrency)}
+                                </span>
+                              </p>
+                              <p
+                                className={cn(
+                                  "text-[11px] font-semibold",
+                                  isSavings
+                                    ? "text-[#10B981]"
+                                    : s.isOverBudget
+                                      ? "text-[#EF4444]"
+                                      : isCompleted
+                                        ? "text-[#10B981]"
+                                        : s.percentUsed >= 85
+                                          ? "text-[#F59E0B]"
+                                          : "text-[#10B981]"
+                                )}
                               >
-                                <History className="h-3.5 w-3.5" />
-                              </button>
-                            </Tooltip>
-                          )}
+                                {isSavings && s.isGoalExceeded
+                                  ? t("bud.savingsGoalExceeded")
+                                  : s.isOverBudget
+                                    ? t("bud.overBy", {
+                                        amount: formatCurrency(s.exceededBy, baseCurrency),
+                                      })
+                                    : isCompleted
+                                      ? t("bud.completed100")
+                                      : t("bud.left", {
+                                          amount: formatCurrency(s.remaining, baseCurrency),
+                                        })}
+                              </p>
+                            </div>
+                            {allocObj && allocObj.adjustmentHistory.length > 0 && (
+                              <Tooltip text={t("btip.viewHistory")}>
+                                <button
+                                  type="button"
+                                  onClick={() => setHistoryModalCatId(s.categoryId)}
+                                  aria-label={t("btip.viewHistory")}
+                                  className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                                >
+                                  <History className="h-3.5 w-3.5" />
+                                </button>
+                              </Tooltip>
+                            )}
+                          </div>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                          <div
+                            className={cn(
+                              "h-full rounded-full transition-all duration-300",
+                              isSavings
+                                ? "bg-[#10B981]"
+                                : s.isOverBudget
+                                  ? "bg-[#EF4444]"
+                                  : isCompleted
+                                    ? "bg-[#10B981]"
+                                    : s.percentUsed >= 85
+                                      ? "bg-[#F59E0B]"
+                                      : ""
+                            )}
+                            style={{
+                              width: `${pctClamped}%`,
+                              backgroundColor:
+                                !isSavings && !s.isOverBudget && !isCompleted && s.percentUsed < 85
+                                  ? cat?.color ?? "#10B981"
+                                  : undefined,
+                            }}
+                          />
                         </div>
                       </div>
-                      <div className="h-2 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-all duration-300",
-                            s.isOverBudget
-                              ? "bg-[#EF4444]"
-                              : isCompleted
-                                ? "bg-[#10B981]"
-                                : s.percentUsed >= 85
-                                  ? "bg-[#F59E0B]"
-                                  : ""
-                          )}
-                          style={{
-                            width: `${pctClamped}%`,
-                            backgroundColor:
-                              !s.isOverBudget && !isCompleted && s.percentUsed < 85
-                                ? cat?.color ?? "#10B981"
-                                : undefined,
-                          }}
-                        />
-                      </div>
-                    </div>
+                    );
+                  };
+
+                  return (
+                    <>
+                      {savingsSummaries.length > 0 && (
+                        <div className="space-y-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#10B981]">
+                            {t("cat.savingsSectionHeading")}
+                          </p>
+                          <div className="space-y-3.5">{savingsSummaries.map(renderSummaryRow)}</div>
+                        </div>
+                      )}
+                      {expenseSummaries.length > 0 && (
+                        <div className="space-y-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                            {t("cat.expenseSectionHeading")}
+                          </p>
+                          <div className="space-y-3.5">{expenseSummaries.map(renderSummaryRow)}</div>
+                        </div>
+                      )}
+                    </>
                   );
-                })}
+                })()}
               </div>
             </Card>
           </div>

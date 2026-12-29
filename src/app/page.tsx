@@ -16,6 +16,7 @@ import {
   Plus,
   Snowflake,
   Sparkles,
+  Target,
   TrendingUp,
 } from "lucide-react";
 import { useBudgetStore } from "@/store/useBudgetStore";
@@ -30,10 +31,12 @@ import {
   computeBudgetTotals,
   computeDailyPacing,
   detectOverspendingSuggestions,
+  getEffectiveTransactionType,
   getMonthTransactions,
 } from "@/lib/engines/budgetEngine";
 import { calculateBudgetHealthScore } from "@/lib/engines/healthScoreEngine";
 import { isMortgageDebt, simulateSnowballPlan } from "@/lib/engines/debtEngine";
+import { summarizeSavingsGoals } from "@/lib/engines/goalsEngine";
 import {
   formatCurrency,
   formatMonthLabel,
@@ -111,6 +114,12 @@ export default function DashboardPage() {
         })
       : null;
 
+  const goalsSummary = summarizeSavingsGoals({
+    goals: workspace.savingsGoals ?? [],
+    baseCurrency,
+    usdToHnl: activeRate,
+  });
+
   const catMap = new Map(workspace.categories.map((c) => [c.id, c]));
   const pmMap = new Map(workspace.paymentMethods.map((p) => [p.id, p]));
 
@@ -137,7 +146,7 @@ export default function DashboardPage() {
   }
 
   const spendingSlices: WheelSlice[] = totals.categorySummaries
-    .filter((s) => s.spent > 0)
+    .filter((s) => s.kind !== "savings" && s.spent > 0)
     .map((s) => {
       const cat = catMap.get(s.categoryId);
       return {
@@ -194,7 +203,7 @@ export default function DashboardPage() {
           </div>
 
           <div className="p-6">
-            <div className="grid grid-cols-2 gap-5">
+            <div className="grid grid-cols-2 gap-4 sm:gap-5">
               <div>
                 <p className="text-xs font-medium text-[var(--muted)]">{t("common.income")}</p>
                 <p className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#10B981] tabular-nums">
@@ -208,31 +217,38 @@ export default function DashboardPage() {
                 </p>
               </div>
               <div>
+                <p className="text-xs font-medium text-[var(--muted)]">{t("common.savedAmount")}</p>
+                <p className="mt-1 font-display text-xl sm:text-2xl font-bold text-teal-600 dark:text-teal-400 tabular-nums">
+                  {formatCurrency(totals.totalSaved, baseCurrency)}
+                </p>
+              </div>
+              <div>
                 <p className="text-xs font-medium text-[var(--muted)]">{t("common.remaining")}</p>
                 <p className="mt-1 font-display text-xl sm:text-2xl font-bold text-[var(--text)] tabular-nums">
                   {formatCurrency(totals.remainingCash, baseCurrency)}
                 </p>
               </div>
-              <div>
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-medium text-[var(--muted)]">{t("dash.budgetUsed")}</p>
-                  <span className="font-display text-sm font-bold text-[var(--text)] tabular-nums">
-                    {Math.round(totals.budgetUsedPct)}%
-                  </span>
-                </div>
-                <div className="mt-2.5 h-3 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                  <div
-                    className={cn(
-                      "h-full rounded-full transition-all duration-500",
-                      totals.budgetUsedPct > 100
-                        ? "bg-[#EF4444]"
-                        : totals.budgetUsedPct >= 85 && totals.budgetUsedPct < 100
-                          ? "bg-[#F59E0B]"
-                          : "bg-[#10B981]"
-                    )}
-                    style={{ width: `${usedClamped}%` }}
-                  />
-                </div>
+            </div>
+
+            <div className="mt-4">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium text-[var(--muted)]">{t("dash.budgetUsed")}</p>
+                <span className="font-display text-sm font-bold text-[var(--text)] tabular-nums">
+                  {Math.round(totals.budgetUsedPct)}%
+                </span>
+              </div>
+              <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all duration-500",
+                    totals.budgetUsedPct > 100
+                      ? "bg-[#EF4444]"
+                      : totals.budgetUsedPct >= 85 && totals.budgetUsedPct < 100
+                        ? "bg-[#F59E0B]"
+                        : "bg-[#10B981]"
+                  )}
+                  style={{ width: `${usedClamped}%` }}
+                />
               </div>
             </div>
 
@@ -449,6 +465,50 @@ export default function DashboardPage() {
             )}
           </div>
         </Card>
+      )}
+
+      {goalsSummary.activeCount > 0 && (
+        <Tooltip text={t("btip.savingsGoals")} className="w-full block">
+          <Link href="/goals" className="block group">
+            <Card className="flex items-center gap-3.5 transition-all hover:border-teal-500/50 hover:shadow-md">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-100 to-emerald-100 dark:from-teal-500/20 dark:to-emerald-500/20 text-teal-600 dark:text-teal-400">
+                <Target className="h-6 w-6" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2">
+                  <p className="font-display text-sm sm:text-base font-bold text-[var(--text)] group-hover:text-teal-600 dark:group-hover:text-teal-300 transition-colors">
+                    {t("nav.goals")}
+                  </p>
+                  <Badge variant="green" className="text-[10px] py-0.5 px-2">
+                    {t("tools.goalsActiveBadge", { count: goalsSummary.activeCount })}
+                  </Badge>
+                </div>
+                <p className="text-xs text-[var(--muted)] truncate tabular-nums">
+                  {t("goals.homeCardSubtitle", {
+                    saved: formatCurrency(goalsSummary.totalSavedBase, baseCurrency),
+                    target: formatCurrency(goalsSummary.totalTargetBase, baseCurrency),
+                    pct: Math.round(goalsSummary.overallProgressPct),
+                  })}
+                </p>
+                {goalsSummary.topActiveGoal && (
+                  <p className="text-[11px] font-medium text-teal-700 dark:text-teal-300 truncate tabular-nums">
+                    {t("tools.goalsTopChip", {
+                      name: goalsSummary.topActiveGoal.name,
+                      pct: Math.round(
+                        goalsSummary.topActiveGoal.targetAmount > 0
+                          ? (goalsSummary.topActiveGoal.currentBalance /
+                              goalsSummary.topActiveGoal.targetAmount) *
+                              100
+                          : 0
+                      ),
+                    })}
+                  </p>
+                )}
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] group-hover:translate-x-0.5 transition-transform" />
+            </Card>
+          </Link>
+        </Tooltip>
       )}
 
       {snowball && activeDebts.length > 0 && (
@@ -765,24 +825,33 @@ export default function DashboardPage() {
                 {recentTxs.map((tx) => {
                   const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
                   const pm = tx.paymentMethodId ? pmMap.get(tx.paymentMethodId) : undefined;
-                  const isIncome = tx.type === "income";
+                  const effType = getEffectiveTransactionType(tx, catMap);
+                  const isIncome = effType === "income";
+                  const isSavings = effType === "savings";
                   return (
                     <button
                       key={tx.id}
                       type="button"
-                      onClick={() => openQuickAdd(tx.type, tx)}
+                      onClick={() => openQuickAdd(effType, tx)}
                       className="flex w-full items-center justify-between gap-3 py-3 text-left hover:opacity-85 transition-opacity cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <CategoryIcon
-                          icon={isIncome ? "trending-up" : cat?.icon ?? "tag"}
-                          color={isIncome ? "#10B981" : cat?.color ?? "#64748B"}
+                          icon={isIncome ? "trending-up" : cat?.icon ?? (isSavings ? "piggy-bank" : "tag")}
+                          color={isIncome ? "#10B981" : cat?.color ?? (isSavings ? "#14B8A6" : "#64748B")}
                           size="md"
                         />
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[var(--text)]">
-                            {tx.description || tx.sourceName || t("nav.transactions")}
-                          </p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="truncate text-sm font-semibold text-[var(--text)]">
+                              {tx.description || tx.sourceName || t("nav.transactions")}
+                            </p>
+                            {tx.goalEntryId && (
+                              <Badge variant="green" className="text-[10px] py-0.5 px-1.5 shrink-0">
+                                {t("goals.txBadge")}
+                              </Badge>
+                            )}
+                          </div>
                           <p className="truncate text-xs text-[var(--muted)]">
                             {isIncome
                               ? `${t("common.income")} · ${tx.currency}`
@@ -794,14 +863,20 @@ export default function DashboardPage() {
                         <p
                           className={cn(
                             "text-sm font-bold",
-                            isIncome ? "text-[#10B981]" : "text-[var(--text)]"
+                            isIncome
+                              ? "text-[#10B981]"
+                              : isSavings
+                                ? "text-teal-600 dark:text-teal-400"
+                                : "text-[var(--text)]"
                           )}
                         >
-                          {formatCurrency(
-                            isIncome ? tx.amountBaseCurrency : -tx.amountBaseCurrency,
-                            baseCurrency,
-                            { signed: isIncome }
-                          )}
+                          {isSavings
+                            ? formatCurrency(tx.amountBaseCurrency, baseCurrency)
+                            : formatCurrency(
+                                isIncome ? tx.amountBaseCurrency : -tx.amountBaseCurrency,
+                                baseCurrency,
+                                { signed: isIncome }
+                              )}
                         </p>
                         <p className="text-[11px] text-[var(--muted)]">
                           {formatShortDate(tx.date, language)}

@@ -94,8 +94,8 @@ export function syncNotifications(params: {
     }
 
     // 2. Overall monthly budget exceeded (Critical) or completed 100% (Positive Info)
-    if (totals.totalIncome > 0 && totals.totalSpent > totals.totalIncome) {
-      const over = totals.totalSpent - totals.totalIncome;
+    if (totals.totalIncome > 0 && totals.totalOutflow > totals.totalIncome) {
+      const over = totals.totalOutflow - totals.totalIncome;
       upsert(`monthly_over_${monthKey}`, {
         title: isEs ? "Presupuesto mensual excedido" : "Monthly budget exceeded",
         message: isEs
@@ -107,7 +107,7 @@ export function syncNotifications(params: {
       });
     } else if (
       totals.totalIncome > 0 &&
-      Math.abs(totals.totalSpent - totals.totalIncome) < 0.01
+      Math.abs(totals.totalOutflow - totals.totalIncome) < 0.01
     ) {
       upsert(`monthly_complete_${monthKey}`, {
         title: isEs ? "¡Plan mensual completado!" : "Monthly plan completed!",
@@ -120,7 +120,7 @@ export function syncNotifications(params: {
       });
     }
 
-    // 3. Per-category exceeded (Critical) with 1-click reallocation payload
+    // 3. Per-category exceeded (Critical) with 1-click reallocation payload (expense categories only)
     for (const s of suggestions) {
       const overName = translateCategoryName(s.overCategoryName, lang);
       const fromName = translateCategoryName(s.suggestedFromCategoryName, lang);
@@ -148,13 +148,23 @@ export function syncNotifications(params: {
       });
     }
 
-    // 4. Category completed at exact 100% (Positive Info) or 85%-99% heads-up (Warning)
+    // 4. Category completed at exact 100% (Positive Info), Savings goal exceeded (Positive Info), or 85%-99% expense heads-up (Warning)
     for (const summary of totals.categorySummaries) {
       if (summary.allocated <= 0 || summary.isOverBudget) continue;
       const rawName = catMap.get(summary.categoryId)?.name ?? "Category";
       const name = translateCategoryName(rawName, lang);
 
-      if (Math.abs(summary.remaining) < 0.01) {
+      if (summary.kind === "savings" && summary.isGoalExceeded) {
+        upsert(`cat_savings_exceeded_${monthKey}_${summary.categoryId}`, {
+          title: isEs ? `¡Meta de ${name} superada!` : `${name} goal exceeded!`,
+          message: isEs
+            ? `¡Excelente! Ahorraste ${formatCurrency(summary.spent, baseCurrency)} en ${name}, superando tu meta de ${formatCurrency(summary.allocated, baseCurrency)}.`
+            : `Awesome! You saved ${formatCurrency(summary.spent, baseCurrency)} in ${name}, beating your ${formatCurrency(summary.allocated, baseCurrency)} plan.`,
+          severity: "info",
+          actionType: "goals",
+          actionPayload: { monthKey },
+        });
+      } else if (Math.abs(summary.remaining) < 0.01) {
         upsert(`cat_complete_${monthKey}_${summary.categoryId}`, {
           title: isEs
             ? `¡Presupuesto de ${name} completado!`
@@ -166,7 +176,7 @@ export function syncNotifications(params: {
           actionType: "budget",
           actionPayload: { monthKey },
         });
-      } else if (summary.percentUsed >= 85 && summary.percentUsed < 100) {
+      } else if (summary.kind === "expense" && summary.percentUsed >= 85 && summary.percentUsed < 100) {
         upsert(`cat_warn_${monthKey}_${summary.categoryId}`, {
           title: isEs ? `${name} casi al límite` : `${name} almost at limit`,
           message: isEs

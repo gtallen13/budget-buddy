@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ArrowLeftRight, Calendar, FileText, Trash2 } from "lucide-react";
-import type { Currency } from "@/types/models";
+import type { Currency, TransactionType } from "@/types/models";
 import { useBudgetStore } from "@/store/useBudgetStore";
 import { useTranslation } from "@/lib/i18n/useTranslation";
 import {
@@ -15,6 +15,7 @@ import {
   getExchangeRateForMonth,
 } from "@/lib/engines/currency";
 import {
+  isSavingsCategory,
   isUnallocatedCategory,
   sortCategoriesWithOtherLast,
 } from "@/lib/engines/budgetEngine";
@@ -39,11 +40,12 @@ export function TransactionFormModal() {
 
   const editing = quickAddModal.editingTransaction;
 
-  const [type, setType] = useState<"expense" | "income">("expense");
+  const [type, setType] = useState<TransactionType>("expense");
   const [amountStr, setAmountStr] = useState("");
   const [currency, setCurrency] = useState<Currency>("HNL");
   const [categoryId, setCategoryId] = useState("");
   const [paymentMethodId, setPaymentMethodId] = useState("");
+  const [goalId, setGoalId] = useState("");
   const [sourceName, setSourceName] = useState("");
   const [date, setDate] = useState("");
   const [description, setDescription] = useState("");
@@ -53,26 +55,44 @@ export function TransactionFormModal() {
   useEffect(() => {
     if (!quickAddModal.open || !workspace) return;
     setError(null);
+    const allActive = sortCategoriesWithOtherLast(
+      workspace.categories.filter((c) => !c.archived && !isUnallocatedCategory(c))
+    );
+    const expenseCats = allActive.filter((c) => !isSavingsCategory(c));
+    const savingsCats = allActive.filter((c) => isSavingsCategory(c));
+
     if (editing) {
-      setType(editing.type);
+      const catMap = new Map(workspace.categories.map((c) => [c.id, c]));
+      const effType: TransactionType =
+        editing.type === "income"
+          ? "income"
+          : editing.type === "savings" ||
+              (editing.categoryId && isSavingsCategory(catMap.get(editing.categoryId)))
+            ? "savings"
+            : "expense";
+      setType(effType);
       setAmountStr(String(editing.amountOriginal));
       setCurrency(editing.currency);
       setCategoryId(editing.categoryId ?? "");
       setPaymentMethodId(editing.paymentMethodId ?? "");
+      setGoalId(editing.goalId ?? "");
       setSourceName(editing.sourceName ?? "");
       setDate(editing.date.slice(0, 10));
       setDescription(editing.description ?? "");
       setNotes(editing.notes ?? "");
     } else {
-      const defaultCat = workspace.categories.find(
-        (c) => !c.archived && !isUnallocatedCategory(c)
-      );
+      const initType = quickAddModal.defaultType;
+      const defaultCat =
+        initType === "savings"
+          ? savingsCats[0] ?? allActive[0]
+          : expenseCats[0] ?? allActive[0];
       const defaultPm = workspace.paymentMethods.find((p) => !p.archived);
-      setType(quickAddModal.defaultType);
+      setType(initType);
       setAmountStr("");
       setCurrency(workspace.user.baseCurrency);
       setCategoryId(defaultCat?.id ?? "");
       setPaymentMethodId(defaultPm?.id ?? "");
+      setGoalId(quickAddModal.defaultGoalId ?? "");
       setSourceName("");
       const defaultDate = workspace.isDemoData
         ? `${activeYear}-${String(activeMonth).padStart(2, "0")}-14`
@@ -81,13 +101,33 @@ export function TransactionFormModal() {
       setDescription("");
       setNotes("");
     }
-  }, [quickAddModal.open, quickAddModal.defaultType, editing, workspace, activeYear, activeMonth]);
+  }, [
+    quickAddModal.open,
+    quickAddModal.defaultType,
+    quickAddModal.defaultGoalId,
+    editing,
+    workspace,
+    activeYear,
+    activeMonth,
+  ]);
 
   if (!workspace || !quickAddModal.open) return null;
 
-  const activeCategories = sortCategoriesWithOtherLast(
+  const allActiveCategories = sortCategoriesWithOtherLast(
     workspace.categories.filter((c) => !c.archived && !isUnallocatedCategory(c))
   );
+  const expenseCategories = allActiveCategories.filter((c) => !isSavingsCategory(c));
+  const savingsCategories = allActiveCategories.filter((c) => isSavingsCategory(c));
+  const visibleCategories =
+    type === "savings"
+      ? savingsCategories.length > 0
+        ? savingsCategories
+        : allActiveCategories
+      : expenseCategories.length > 0
+        ? expenseCategories
+        : allActiveCategories;
+
+  const activeGoals = (workspace.savingsGoals ?? []).filter((g) => g.status === "active");
   const activePaymentMethods = workspace.paymentMethods.filter((p) => !p.archived);
   const activeRate = getExchangeRateForMonth(
     workspace.monthlyExchangeRates,
@@ -99,28 +139,50 @@ export function TransactionFormModal() {
   const otherCurrency: Currency = currency === "HNL" ? "USD" : "HNL";
   const convertedPreview = convertCurrency(amountNum, currency, otherCurrency, activeRate);
 
+  const handleTypeSwitch = (nextType: TransactionType) => {
+    setType(nextType);
+    if (nextType === "expense") {
+      if (!expenseCategories.some((c) => c.id === categoryId)) {
+        setCategoryId(expenseCategories[0]?.id ?? allActiveCategories[0]?.id ?? "");
+      }
+      setGoalId("");
+    } else if (nextType === "savings") {
+      if (!savingsCategories.some((c) => c.id === categoryId)) {
+        setCategoryId(savingsCategories[0]?.id ?? allActiveCategories[0]?.id ?? "");
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!Number.isFinite(amountNum) || amountNum <= 0) {
       setError(t("txm.errAmount"));
       return;
     }
-    if (type === "expense" && !categoryId) {
+    if ((type === "expense" || type === "savings") && !categoryId) {
       setError(t("txm.errCategory"));
       return;
     }
+    const selectedGoal =
+      type === "savings" && goalId ? activeGoals.find((g) => g.id === goalId) : undefined;
+    const fallbackDesc =
+      type === "income"
+        ? t("common.income")
+        : type === "savings"
+          ? selectedGoal
+            ? `${t("goals.txPrefix")}: ${selectedGoal.name}`
+            : t("common.savings")
+          : t("common.expense");
+
     if (editing) {
       await updateTransaction(editing.id, {
         type,
         amountOriginal: amountNum,
         currency,
-        categoryId: type === "expense" ? categoryId : undefined,
-        paymentMethodId: type === "expense" ? paymentMethodId : undefined,
+        categoryId: type === "income" ? undefined : categoryId,
+        paymentMethodId: type === "income" ? undefined : paymentMethodId,
         sourceName: type === "income" ? sourceName || description || t("common.income") : undefined,
-        description:
-          description.trim() ||
-          sourceName.trim() ||
-          (type === "income" ? t("common.income") : t("common.expense")),
+        description: description.trim() || sourceName.trim() || fallbackDesc,
         notes: notes.trim(),
         date,
       });
@@ -129,12 +191,13 @@ export function TransactionFormModal() {
         type,
         amountOriginal: amountNum,
         currency,
-        categoryId: type === "expense" ? categoryId : undefined,
-        paymentMethodId: type === "expense" ? paymentMethodId : undefined,
+        categoryId: type === "income" ? undefined : categoryId,
+        paymentMethodId: type === "income" ? undefined : paymentMethodId,
         sourceName: type === "income" ? sourceName || description || t("common.income") : undefined,
-        description: description.trim() || sourceName.trim(),
+        description: description.trim() || sourceName.trim() || (selectedGoal ? `${t("goals.txPrefix")}: ${selectedGoal.name}` : undefined),
         notes: notes.trim(),
         date,
+        goalId: type === "savings" && goalId ? goalId : undefined,
       });
     }
     closeQuickAdd();
@@ -155,13 +218,13 @@ export function TransactionFormModal() {
       size="md"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-2 rounded-2xl bg-[var(--surface-subtle)] p-1">
+        <div className="grid grid-cols-3 rounded-2xl bg-[var(--surface-subtle)] p-1 gap-1">
           <Tooltip text={t("btip.txTypeExpense")} className="w-full">
             <button
               type="button"
-              onClick={() => setType("expense")}
+              onClick={() => handleTypeSwitch("expense")}
               className={cn(
-                "w-full min-h-[40px] rounded-xl text-sm font-semibold transition-all cursor-pointer",
+                "w-full min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer",
                 type === "expense"
                   ? "bg-[#6D28D9] text-white shadow-sm"
                   : "text-[var(--muted)] hover:text-[var(--text)]"
@@ -170,12 +233,26 @@ export function TransactionFormModal() {
               {t("common.expense")}
             </button>
           </Tooltip>
+          <Tooltip text={t("btip.txTypeSavings")} className="w-full">
+            <button
+              type="button"
+              onClick={() => handleTypeSwitch("savings")}
+              className={cn(
+                "w-full min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer",
+                type === "savings"
+                  ? "bg-teal-600 text-white shadow-sm"
+                  : "text-[var(--muted)] hover:text-[var(--text)]"
+              )}
+            >
+              {t("common.savings")}
+            </button>
+          </Tooltip>
           <Tooltip text={t("btip.txTypeIncome")} className="w-full">
             <button
               type="button"
-              onClick={() => setType("income")}
+              onClick={() => handleTypeSwitch("income")}
               className={cn(
-                "w-full min-h-[40px] rounded-xl text-sm font-semibold transition-all cursor-pointer",
+                "w-full min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer",
                 type === "income"
                   ? "bg-[#10B981] text-white shadow-sm"
                   : "text-[var(--muted)] hover:text-[var(--text)]"
@@ -235,34 +312,66 @@ export function TransactionFormModal() {
           </p>
         </div>
 
-        {type === "expense" ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <Select
-              label={t("common.category")}
-              tooltip={t("tip.txCategory")}
-              id="tx-category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-            >
-              {activeCategories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {translateCategoryName(c.name, language)}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label={t("common.paymentMethod")}
-              tooltip={t("tip.txPayment")}
-              id="tx-pm"
-              value={paymentMethodId}
-              onChange={(e) => setPaymentMethodId(e.target.value)}
-            >
-              {activePaymentMethods.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {translatePaymentMethodName(p.name, language)}
-                </option>
-              ))}
-            </Select>
+        {type === "expense" || type === "savings" ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <Select
+                label={type === "savings" ? t("goals.savingsCategoryLabel") : t("common.category")}
+                tooltip={t("tip.txCategory")}
+                id="tx-category"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+              >
+                {visibleCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {translateCategoryName(c.name, language)}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                label={t("common.paymentMethod")}
+                tooltip={t("tip.txPayment")}
+                id="tx-pm"
+                value={paymentMethodId}
+                onChange={(e) => setPaymentMethodId(e.target.value)}
+              >
+                {activePaymentMethods.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {translatePaymentMethodName(p.name, language)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            {type === "savings" && !editing && activeGoals.length > 0 && (
+              <Select
+                label={t("txm.linkGoalLabel")}
+                id="tx-goal"
+                value={goalId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setGoalId(nextId);
+                  const chosen = activeGoals.find((g) => g.id === nextId);
+                  if (chosen) {
+                    if (chosen.categoryId && savingsCategories.some((c) => c.id === chosen.categoryId)) {
+                      setCategoryId(chosen.categoryId);
+                    }
+                    if (!amountStr && chosen.contributionAmount && chosen.contributionAmount > 0) {
+                      setAmountStr(String(chosen.contributionAmount));
+                      setCurrency(chosen.currency);
+                    }
+                  }
+                }}
+              >
+                <option value="">{t("txm.noGoalOption")}</option>
+                {activeGoals.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({formatCurrency(g.currentBalance, g.currency)} /{" "}
+                    {formatCurrency(g.targetAmount, g.currency)})
+                  </option>
+                ))}
+              </Select>
+            )}
           </div>
         ) : (
           <div className="space-y-2">
@@ -313,7 +422,9 @@ export function TransactionFormModal() {
             placeholder={
               type === "expense"
                 ? t("txm.descExpensePlaceholder")
-                : t("txm.descIncomePlaceholder")
+                : type === "savings"
+                  ? t("txm.descSavingsPlaceholder")
+                  : t("txm.descIncomePlaceholder")
             }
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -352,13 +463,15 @@ export function TransactionFormModal() {
             fullWidth
             size="lg"
             tooltip={editing ? t("common.saveChanges") : t("btip.addTx")}
-            variant={type === "income" ? "success" : "primary"}
+            variant={type === "income" || type === "savings" ? "success" : "primary"}
           >
             {editing
               ? t("common.saveChanges")
               : type === "income"
                 ? t("txm.addIncomeBtn")
-                : t("txm.addExpenseBtn")}
+                : type === "savings"
+                  ? t("txm.addSavingsBtn")
+                  : t("txm.addExpenseBtn")}
           </Button>
         </div>
 

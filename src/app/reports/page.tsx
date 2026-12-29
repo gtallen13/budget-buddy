@@ -129,7 +129,7 @@ export default function ReportsPage() {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <p className="text-xs font-medium text-[var(--muted)]">{t("tx.totalIncome")}</p>
           <p className="mt-1 font-display text-2xl font-bold text-[#10B981] tabular-nums">
@@ -158,17 +158,26 @@ export default function ReportsPage() {
           </div>
         </Card>
         <Card>
-          <p className="text-xs font-medium text-[var(--muted)]">{t("rep.netSaved")}</p>
+          <p className="text-xs font-medium text-[var(--muted)]">{t("rep.totalSaved")}</p>
+          <p className="mt-1 font-display text-2xl font-bold text-teal-600 dark:text-teal-400 tabular-nums">
+            {formatCurrency(report.totalSaved, baseCurrency)}
+          </p>
+          <p className="text-[11px] text-[var(--muted)] mt-0.5 tabular-nums">
+            {t("rep.explicitSavingsRate", { pct: Math.round(report.explicitSavingsRatePct) })}
+          </p>
+        </Card>
+        <Card>
+          <p className="text-xs font-medium text-[var(--muted)]">{t("rep.unspentCash")}</p>
           <p
             className={cn(
               "mt-1 font-display text-2xl font-bold tabular-nums",
-              report.netSaved >= 0 ? "text-[#10B981]" : "text-[#EF4444]"
+              report.unspentCash >= 0 ? "text-[#10B981]" : "text-[#EF4444]"
             )}
           >
-            {formatCurrency(report.netSaved, baseCurrency)}
+            {formatCurrency(report.unspentCash, baseCurrency)}
           </p>
           <p className="text-[11px] text-[var(--muted)] mt-0.5 tabular-nums">
-            {t("rep.savingsRate", { pct: Math.round(report.savingsRatePct) })}
+            {t("rep.totalRetainedRate", { pct: Math.round(report.savingsRatePct) })}
           </p>
         </Card>
       </div>
@@ -252,6 +261,50 @@ export default function ReportsPage() {
                 <p className="text-xs text-[var(--muted)]">{t("rep.noExpensesYet")}</p>
               )}
             </Card>
+
+            {report.savingsBreakdown.length > 0 && (
+              <Card className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#10B981]">
+                    {t("rep.savingsBreakdownTitle")}
+                  </p>
+                  <Link
+                    href="/goals"
+                    className="text-[11px] font-semibold text-[#6D28D9] dark:text-purple-300 hover:underline"
+                  >
+                    {t("nav.goals")} →
+                  </Link>
+                </div>
+                <div className="space-y-2">
+                  {report.savingsBreakdown.map((item) => (
+                    <div key={item.categoryId} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[var(--text)] truncate">
+                          {translateCategoryName(item.name, language)}
+                        </span>
+                        <span className="font-bold text-teal-600 dark:text-teal-400 tabular-nums shrink-0">
+                          {formatCurrency(item.actual, baseCurrency)}
+                          {item.planned > 0 && (
+                            <span className="font-normal text-[var(--muted)]">
+                              {" "}
+                              / {formatCurrency(item.planned, baseCurrency)}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                        <div
+                          className="h-full rounded-full bg-[#10B981]"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, item.percentOfBudget))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
 
             <Card>
               <p className="text-xs font-semibold text-[var(--muted)] mb-2">

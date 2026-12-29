@@ -6,10 +6,17 @@ import {
   computeBudgetTotals,
   computeDailyPacing,
   detectOverspendingSuggestions,
+  getEffectiveTransactionType,
   getMonthTransactions,
   recordAllocationAdjustment,
   sortCategoriesWithOtherLast,
 } from "../src/lib/engines/budgetEngine";
+import {
+  calculateRecommendedContribution,
+  monthlyEquivalentContribution,
+  projectSavingsGoal,
+  summarizeSavingsGoals,
+} from "../src/lib/engines/goalsEngine";
 import {
   convertCurrency,
   formatCurrency,
@@ -954,6 +961,188 @@ test("Cloud load fresh-workspace guard only permits creation on not_found", () =
   assert.equal(shouldCreateFreshWorkspaceOnLoad("not_found"), true);
   assert.equal(shouldCreateFreshWorkspaceOnLoad("error"), false);
   assert.equal(shouldCreateFreshWorkspaceOnLoad("found"), false);
+});
+
+test("Savings vs Expenses separation protects Spent, Reports, Health Score, and Alerts", () => {
+  const savingsCat = demo.categories.find((c) => c.name === "Savings")!;
+  const foodCat = demo.categories.find((c) => c.name === "Food")!;
+  const catMap = new Map(demo.categories.map((c) => [c.id, c]));
+
+  // Both explicit type:"savings" AND legacy type:"expense" inside a savings category resolve to "savings"
+  const explicitSavingsTx = {
+    ...julyTxs[0],
+    id: "tx_sav_explicit",
+    type: "savings" as const,
+    categoryId: savingsCat.id,
+    amountOriginal: 3000,
+    amountBaseCurrency: 3000,
+    description: "Emergency Fund Deposit",
+    date: "2026-07-10",
+  };
+  const legacySavingsTx = {
+    ...julyTxs[0],
+    id: "tx_sav_legacy",
+    type: "expense" as const,
+    categoryId: savingsCat.id,
+    amountOriginal: 4500,
+    amountBaseCurrency: 4500,
+    description: "Legacy Savings Transfer",
+    date: "2026-07-12",
+  };
+  assert.equal(getEffectiveTransactionType(explicitSavingsTx, catMap), "savings");
+  assert.equal(getEffectiveTransactionType(legacySavingsTx, catMap), "savings");
+
+  const txsWithSavings = [...julyTxs, explicitSavingsTx, legacySavingsTx];
+  const totals = computeBudgetTotals(julyBudget, txsWithSavings, demo.categories);
+
+  // July true expenses stay 18,200; explicit + legacy savings total 7,500; remaining cash drops by 7,500
+  assert.equal(totals.totalSpent, 18200);
+  assert.equal(totals.totalSaved, 7500);
+  assert.equal(totals.totalOutflow, 25700);
+  assert.equal(totals.remainingCash, 45500 - 25700);
+
+  // Exceeding the 6,000 Savings plan marks isGoalExceeded = true, NOT isOverBudget
+  const savSummary = totals.categorySummaries.find((s) => s.categoryId === savingsCat.id)!;
+  assert.equal(savSummary.kind, "savings");
+  assert.equal(savSummary.spent, 7500);
+  assert.equal(savSummary.isGoalExceeded, true);
+  assert.equal(savSummary.isOverBudget, false);
+
+  // Reports exclude savings from categoryBreakdown and populate savingsBreakdown & explicitSavingsRatePct
+  const report = buildMonthlyReport({
+    budget: julyBudget,
+    budgets: demo.budgets,
+    transactions: txsWithSavings,
+    allTransactions: [...demo.transactions, explicitSavingsTx, legacySavingsTx],
+    categories: demo.categories,
+    paymentMethods: demo.paymentMethods,
+    year: 2026,
+    month: 7,
+    lang: "en",
+  });
+  assert.equal(report.totalSpent, 18200);
+  assert.equal(report.totalSaved, 7500);
+  assert.equal(report.unspentCash, 45500 - 25700);
+  assert.ok(!report.categoryBreakdown.some((c) => c.categoryId === savingsCat.id));
+  assert.ok(report.savingsBreakdown.some((c) => c.categoryId === savingsCat.id && c.actual === 7500));
+  assert.ok(report.categoryBreakdown.some((c) => c.categoryId === foodCat.id));
+  assert.equal(report.explicitSavingsRatePct, Math.round((7500 / 45500) * 10000) / 100);
+
+  // Health score does NOT penalize exceeding a Savings target
+  const healthBefore = calculateBudgetHealthScore(
+    julyBudget,
+    julyTxs,
+    demo.categories,
+    new Date(2026, 6, 14),
+    "en"
+  );
+  const healthAfter = calculateBudgetHealthScore(
+    julyBudget,
+    txsWithSavings,
+    demo.categories,
+    new Date(2026, 6, 14),
+    "en"
+  );
+  assert.ok(healthAfter.components[1].score >= healthBefore.components[1].score);
+  assert.ok(healthAfter.positives.some((p) => p.includes("Exceeded your savings plan")));
+
+  // Exceeding Savings emits positive info alert (actionType: "goals"), never critical overspend
+  const alerts = syncNotifications({
+    userId: demo.user.id,
+    existing: [],
+    budget: julyBudget,
+    allTransactions: [...demo.transactions, explicitSavingsTx, legacySavingsTx],
+    categories: demo.categories,
+    baseCurrency: "HNL",
+    now: new Date(2026, 6, 14),
+    lang: "en",
+  });
+  assert.ok(!alerts.some((a) => a.key === `cat_over_2026-07_${savingsCat.id}`));
+  const savAlert = alerts.find((a) => a.key === `cat_savings_exceeded_2026-07_${savingsCat.id}`);
+  assert.ok(savAlert && savAlert.severity === "info" && savAlert.actionType === "goals");
+});
+
+test("Savings Goals (Cuenta Objetivo) projections, schedules, BAC interest, rekey, and achievements", () => {
+  // Schedule monthly equivalents (52/12 weekly, 26/12 biweekly, 1 monthly)
+  assert.equal(monthlyEquivalentContribution(500, "weekly"), 2166.67);
+  assert.equal(monthlyEquivalentContribution(1500, "biweekly"), 3250);
+  assert.equal(monthlyEquivalentContribution(3000, "monthly"), 3000);
+
+  // Recommended contribution with 0% vs 4% BAC HN annual interest rate
+  const recZero = calculateRecommendedContribution({
+    targetAmount: 100000,
+    currentBalance: 40000,
+    monthsUntilTarget: 12,
+    frequency: "monthly",
+    annualInterestRate: 0,
+  });
+  assert.equal(recZero, 5000);
+
+  const recBac = calculateRecommendedContribution({
+    targetAmount: 100000,
+    currentBalance: 40000,
+    monthsUntilTarget: 12,
+    frequency: "monthly",
+    annualInterestRate: 4,
+  });
+  assert.ok(recBac > 4500 && recBac < 5000, `4% interest should lower required monthly deposit (got ${recBac})`);
+
+  // Projection with 4% APR produces estimated interest > 0 and projected completion date
+  const proj = projectSavingsGoal(
+    {
+      targetAmount: 100000,
+      currentBalance: 40000,
+      targetDate: "2027-07-01",
+      contributionAmount: 5000,
+      frequency: "monthly",
+      annualInterestRate: 4,
+    },
+    new Date(2026, 6, 1)
+  );
+  assert.equal(proj.remainingAmount, 60000);
+  assert.equal(proj.progressPct, 40);
+  assert.equal(proj.isOnTrack, true);
+  assert.ok(proj.estimatedInterestEarned > 0);
+  assert.ok(proj.monthsToGoal !== null && proj.monthsToGoal <= 12);
+
+  // Portfolio summary converts mixed HNL + USD active goals to baseCurrency
+  assert.ok((demo.savingsGoals?.length ?? 0) >= 2);
+  const summary = summarizeSavingsGoals({
+    goals: demo.savingsGoals ?? [],
+    baseCurrency: "HNL",
+    usdToHnl: 26,
+  });
+  assert.equal(summary.activeCount, 2);
+  assert.ok(summary.totalSavedBase > 40000);
+  assert.ok(summary.topActiveGoal !== null);
+
+  // Rekey preserves and re-keys savingsGoals and savingsGoalEntries
+  const rekeyed = rekeyWorkspaceUserId(demo, "uid_goals_test");
+  assert.ok((rekeyed.savingsGoals?.length ?? 0) === (demo.savingsGoals?.length ?? 0));
+  assert.ok((rekeyed.savingsGoals ?? []).every((g) => g.userId === "uid_goals_test"));
+  assert.ok((rekeyed.savingsGoalEntries ?? []).every((e) => e.userId === "uid_goals_test"));
+
+  // Achievements unlock first_savings_goal and goal_reached
+  const completedGoal = {
+    ...demo.savingsGoals![0],
+    id: "goal_done",
+    currentBalance: demo.savingsGoals![0].targetAmount,
+    status: "completed" as const,
+  };
+  const unlocks = evaluateAchievements({
+    userId: demo.user.id,
+    budgets: demo.budgets,
+    transactions: demo.transactions,
+    categories: demo.categories,
+    savingsGoals: [...(demo.savingsGoals ?? []), completedGoal],
+    existingUnlocks: [],
+  });
+  assert.ok(unlocks.some((u) => u.achievementId === "first_savings_goal"));
+  assert.ok(unlocks.some((u) => u.achievementId === "goal_reached"));
+
+  // Translation helper covers new Spanish savings category presets
+  assert.equal(translateCategoryName("Emergency Fund", "es"), "Fondo de Emergencia");
+  assert.equal(translateCategoryName("Retirement / 401k", "es"), "Retiro / Pensión");
 });
 
 console.log("\nAll Budget Buddy V1 engine checks passed!");

@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Snowflake,
   Sun,
+  Target,
   User,
   X,
 } from "lucide-react";
@@ -50,6 +51,7 @@ const DESKTOP_NAV_ITEMS: {
   { href: "/", labelKey: "nav.dashboard", icon: Home },
   { href: "/transactions", labelKey: "nav.transactions", icon: List },
   { href: "/budget", labelKey: "nav.budget", icon: PieChart },
+  { href: "/goals", labelKey: "nav.goals", icon: Target },
   { href: "/debt", labelKey: "nav.debtSnowball", icon: Snowflake },
   { href: "/reports", labelKey: "nav.reports", icon: BarChart3 },
 ];
@@ -67,7 +69,7 @@ const MOBILE_NAV_ITEMS: {
     href: "/tools",
     labelKey: "nav.tools",
     icon: LayoutGrid,
-    matchPrefixes: ["/tools", "/debt", "/reports"],
+    matchPrefixes: ["/tools", "/goals", "/debt", "/reports"],
   },
 ];
 

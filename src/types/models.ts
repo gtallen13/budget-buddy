@@ -4,8 +4,64 @@ export type AuthProviderType = "guest" | "email" | "google" | "apple" | "faceboo
 export type ThemeMode = "light" | "dark";
 export type PaymentMethodType = "cash" | "debit" | "credit";
 export type BudgetStatus = "draft" | "active" | "archived";
-export type TransactionType = "income" | "expense";
+export type TransactionType = "income" | "expense" | "savings";
+export type CategoryKind = "expense" | "savings";
 export type NotificationSeverity = "info" | "reminder" | "warning" | "critical";
+
+export type SavingsGoalFrequency = "weekly" | "biweekly" | "monthly";
+export type SavingsGoalStatus = "active" | "completed" | "archived";
+export type SavingsGoalEntryType = "deposit" | "withdrawal";
+export type SavingsGoalTemplate =
+  | "emergency_fund"
+  | "vacation"
+  | "car_moto"
+  | "home_repairs"
+  | "education"
+  | "health"
+  | "celebrations"
+  | "retirement"
+  | "custom";
+
+export interface SavingsGoal {
+  id: string;
+  userId: string;
+  name: string;
+  template?: SavingsGoalTemplate;
+  icon: string;
+  color: string;
+  currency: Currency;
+  targetAmount: number;
+  currentBalance: number;
+  targetDate?: string; // YYYY-MM-DD optional target completion date
+  contributionAmount?: number; // Planned contribution per period in goal.currency
+  frequency?: SavingsGoalFrequency; // weekly | biweekly | monthly
+  annualInterestRate: number; // Optional annual interest rate % (0..100, e.g. 4% HNL / 0.5% USD)
+  categoryId?: string; // Optional default Savings category when linking deposits to budget
+  status: SavingsGoalStatus;
+  notes?: string;
+  completedAt?: string;
+  archivedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavingsGoalEntry {
+  id: string;
+  userId: string;
+  goalId: string;
+  type: SavingsGoalEntryType; // "deposit" | "withdrawal"
+  amountOriginal: number;
+  currency: Currency;
+  exchangeRate: number; // usdToHnl snapshot
+  amountBaseCurrency: number;
+  amountAppliedToGoal: number; // Converted to goal.currency
+  balanceBefore: number;
+  balanceAfter: number;
+  date: string; // YYYY-MM-DD
+  linkedTransactionId?: string;
+  notes?: string;
+  createdAt: string;
+}
 
 export type DebtType =
   | "credit_card"
@@ -81,6 +137,7 @@ export interface Category {
   name: string;
   icon: string;
   color: string;
+  kind?: CategoryKind; // "expense" (default) | "savings"
   isSystem?: boolean; // e.g., Unallocated
   archived: boolean;
   archivedAt?: string;
@@ -149,6 +206,8 @@ export interface Transaction {
   recurringConfirmed?: boolean;
   debtId?: string;
   debtPaymentId?: string;
+  goalId?: string;
+  goalEntryId?: string;
   createdAt: string;
 }
 
@@ -206,7 +265,7 @@ export interface NotificationItem {
   message: string;
   severity: NotificationSeverity;
   isRead: boolean;
-  actionType?: "reallocate" | "budget" | "recurring" | "transactions" | "debt";
+  actionType?: "reallocate" | "budget" | "recurring" | "transactions" | "debt" | "goals";
   actionPayload?: {
     fromCategoryId?: string;
     toCategoryId?: string;
@@ -250,6 +309,8 @@ export interface WorkspaceSnapshot {
   debts: Debt[];
   debtPayments: DebtPayment[];
   debtPlan: DebtPlanSettings;
+  savingsGoals?: SavingsGoal[];
+  savingsGoalEntries?: SavingsGoalEntry[];
 }
 
 export type QuickAllocateStrategy =

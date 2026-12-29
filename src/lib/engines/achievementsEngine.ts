@@ -5,6 +5,8 @@ import type {
   Category,
   Debt,
   DebtPayment,
+  SavingsGoal,
+  SavingsGoalEntry,
   Transaction,
 } from "@/types/models";
 import { generateId } from "@/lib/utils";
@@ -101,6 +103,22 @@ export const ACHIEVEMENT_DEFINITIONS: Achievement[] = [
     color: "#10B981",
     repeatable: false,
   },
+  {
+    id: "first_savings_goal",
+    name: "Goal Setter",
+    description: "Create your first Savings Goal and start building toward a target.",
+    icon: "target",
+    color: "#10B981",
+    repeatable: false,
+  },
+  {
+    id: "goal_reached",
+    name: "Goal Reached!",
+    description: "Hit 100% of your target on a Savings Goal.",
+    icon: "trophy",
+    color: "#10B981",
+    repeatable: false,
+  },
 ];
 
 export function evaluateAchievements(params: {
@@ -111,6 +129,8 @@ export function evaluateAchievements(params: {
   existingUnlocks: AchievementUnlock[];
   debts?: Debt[];
   debtPayments?: DebtPayment[];
+  savingsGoals?: SavingsGoal[];
+  savingsGoalEntries?: SavingsGoalEntry[];
 }): AchievementUnlock[] {
   const {
     userId,
@@ -120,6 +140,8 @@ export function evaluateAchievements(params: {
     existingUnlocks,
     debts = [],
     debtPayments = [],
+    savingsGoals = [],
+    savingsGoalEntries = [],
   } = params;
   const nowIso = new Date().toISOString();
   const unlocks = [...existingUnlocks];
@@ -167,6 +189,18 @@ export function evaluateAchievements(params: {
     unlock("debt_free_champion");
   }
 
+  if (savingsGoals.length >= 1 || savingsGoalEntries.length >= 1) {
+    unlock("first_savings_goal");
+  }
+
+  if (
+    savingsGoals.some(
+      (g) => g.status === "completed" || (g.targetAmount > 0 && g.currentBalance >= g.targetAmount - 0.005)
+    )
+  ) {
+    unlock("goal_reached");
+  }
+
   for (const budget of budgets) {
     const monthKey = getMonthKey(budget.year, budget.month);
     const monthTxs = getMonthTransactions(transactions, budget.id, budget.year, budget.month);
@@ -176,7 +210,11 @@ export function evaluateAchievements(params: {
       unlock("zero_based_pro", monthKey);
     }
 
-    if (totals.totalIncome > 0 && totals.totalSpent > 0 && totals.totalSpent <= totals.totalIncome) {
+    if (
+      totals.totalIncome > 0 &&
+      totals.totalOutflow > 0 &&
+      totals.totalOutflow <= totals.totalIncome
+    ) {
       unlock("under_budget", monthKey);
     }
 
@@ -195,7 +233,7 @@ export function evaluateAchievements(params: {
       unlock("budget_review_champ", monthKey);
     }
 
-    // Compare savings against previous month
+    // Compare total retained savings (explicit Savings + unspent cash) against previous month
     const prev = shiftMonth(budget.year, budget.month, -1);
     const prevBudget = budgets.find((b) => b.year === prev.year && b.month === prev.month);
     if (prevBudget) {

@@ -68,15 +68,15 @@ export interface InitialSetupExpenseInput {
 export function createDefaultCategories(userId: string): Category[] {
   const now = new Date().toISOString();
   return [
-    { id: `cat_housing_${userId}`, userId, name: "Housing", icon: "home", color: "#6D28D9", archived: false, createdAt: now, updatedAt: now },
-    { id: `cat_food_${userId}`, userId, name: "Food", icon: "utensils", color: "#10B981", archived: false, createdAt: now, updatedAt: now },
-    { id: `cat_savings_${userId}`, userId, name: "Savings", icon: "piggy-bank", color: "#EC4899", archived: false, createdAt: now, updatedAt: now },
-    { id: `cat_transport_${userId}`, userId, name: "Transportation", icon: "car", color: "#F97316", archived: false, createdAt: now, updatedAt: now },
-    { id: `cat_utilities_${userId}`, userId, name: "Utilities", icon: "zap", color: "#F59E0B", archived: false, createdAt: now, updatedAt: now },
-    { id: `cat_entertainment_${userId}`, userId, name: "Entertainment", icon: "gamepad", color: "#6366F1", archived: false, createdAt: now, updatedAt: now },
-    { id: `cat_loans_${userId}`, userId, name: "Loans", icon: "landmark", color: "#0EA5E9", archived: false, createdAt: now, updatedAt: now },
-    { id: `cat_credit_cards_${userId}`, userId, name: "Credit Cards", icon: "credit-card", color: "#E11D48", archived: false, createdAt: now, updatedAt: now },
-    { id: `cat_other_${userId}`, userId, name: "Other", icon: "more-horizontal", color: "#64748B", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_housing_${userId}`, userId, name: "Housing", icon: "home", color: "#6D28D9", kind: "expense", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_food_${userId}`, userId, name: "Food", icon: "utensils", color: "#10B981", kind: "expense", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_savings_${userId}`, userId, name: "Savings", icon: "piggy-bank", color: "#EC4899", kind: "savings", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_transport_${userId}`, userId, name: "Transportation", icon: "car", color: "#F97316", kind: "expense", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_utilities_${userId}`, userId, name: "Utilities", icon: "zap", color: "#F59E0B", kind: "expense", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_entertainment_${userId}`, userId, name: "Entertainment", icon: "gamepad", color: "#6366F1", kind: "expense", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_loans_${userId}`, userId, name: "Loans", icon: "landmark", color: "#0EA5E9", kind: "expense", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_credit_cards_${userId}`, userId, name: "Credit Cards", icon: "credit-card", color: "#E11D48", kind: "expense", archived: false, createdAt: now, updatedAt: now },
+    { id: `cat_other_${userId}`, userId, name: "Other", icon: "more-horizontal", color: "#64748B", kind: "expense", archived: false, createdAt: now, updatedAt: now },
     { id: `cat_unallocated_${userId}`, userId, name: "Unallocated", icon: "wallet", color: "#94A3B8", isSystem: true, archived: false, createdAt: now, updatedAt: now },
   ];
 }
@@ -187,7 +187,7 @@ export function createFreshGuestWorkspace(params: {
   });
 
   return {
-    version: 3,
+    version: 4,
     isDemoData: false,
     user,
     categories,
@@ -206,6 +206,8 @@ export function createFreshGuestWorkspace(params: {
       cushionTipDismissed: false,
       updatedAt: now,
     },
+    savingsGoals: [],
+    savingsGoalEntries: [],
   };
 }
 
@@ -595,16 +597,96 @@ export function createDemoWorkspace(): WorkspaceSnapshot {
     now: nowDate,
   });
 
+  const savingsGoals = [
+    {
+      id: `goal_emergency_${userId}`,
+      userId,
+      name: "Emergency Fund",
+      template: "emergency_fund" as const,
+      icon: "shield-check",
+      color: "#10B981",
+      currency: "HNL" as const,
+      targetAmount: 60000,
+      currentBalance: 24500,
+      targetDate: "2027-06-30",
+      contributionAmount: 3500,
+      frequency: "monthly" as const,
+      annualInterestRate: 4,
+      categoryId: cat("Savings"),
+      status: "active" as const,
+      notes: "3-month essential cushion (Cuenta Objetivo HNL)",
+      createdAt: "2026-03-01T10:00:00.000Z",
+      updatedAt: now,
+    },
+    {
+      id: `goal_vacation_${userId}`,
+      userId,
+      name: "Roatán Vacation",
+      template: "vacation" as const,
+      icon: "plane",
+      color: "#3B82F6",
+      currency: "USD" as const,
+      targetAmount: 1200,
+      currentBalance: 650,
+      targetDate: "2026-12-15",
+      contributionAmount: 120,
+      frequency: "monthly" as const,
+      annualInterestRate: 0.5,
+      categoryId: cat("Savings"),
+      status: "active" as const,
+      notes: "Flights + hotel for family getaway",
+      createdAt: "2026-04-01T10:00:00.000Z",
+      updatedAt: now,
+    },
+  ];
+
+  const savingsGoalEntries = [
+    {
+      id: `ge_demo_1_${userId}`,
+      userId,
+      goalId: `goal_emergency_${userId}`,
+      type: "deposit" as const,
+      amountOriginal: 3500,
+      currency: "HNL" as const,
+      exchangeRate: 26.35,
+      amountBaseCurrency: 3500,
+      amountAppliedToGoal: 3500,
+      balanceBefore: 21000,
+      balanceAfter: 24500,
+      date: "2026-06-15",
+      notes: "June automatic transfer",
+      createdAt: "2026-06-15T12:00:00.000Z",
+    },
+    {
+      id: `ge_demo_2_${userId}`,
+      userId,
+      goalId: `goal_vacation_${userId}`,
+      type: "deposit" as const,
+      amountOriginal: 120,
+      currency: "USD" as const,
+      exchangeRate: 26.35,
+      amountBaseCurrency: convertCurrency(120, "USD", "HNL", 26.35),
+      amountAppliedToGoal: 120,
+      balanceBefore: 530,
+      balanceAfter: 650,
+      date: "2026-06-20",
+      notes: "June vacation deposit",
+      createdAt: "2026-06-20T12:00:00.000Z",
+    },
+  ];
+
   const achievementUnlocks = evaluateAchievements({
     userId,
     budgets,
     transactions: allTransactions,
     categories,
     existingUnlocks: [],
+    savingsGoals,
+    savingsGoalEntries,
   });
 
   return {
-    version: 3,
+    version: 4,
     isDemoData: true,
     user,
     categories,
@@ -623,6 +705,8 @@ export function createDemoWorkspace(): WorkspaceSnapshot {
       cushionTipDismissed: false,
       updatedAt: now,
     },
+    savingsGoals,
+    savingsGoalEntries,
   };
 }
 

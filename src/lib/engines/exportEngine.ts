@@ -72,6 +72,8 @@ export function buildJsonBackup(snapshot: WorkspaceSnapshot): string {
       debts: snapshot.debts ?? [],
       debtPayments: snapshot.debtPayments ?? [],
       debtPlan: snapshot.debtPlan,
+      savingsGoals: snapshot.savingsGoals ?? [],
+      savingsGoalEntries: snapshot.savingsGoalEntries ?? [],
     },
     null,
     2

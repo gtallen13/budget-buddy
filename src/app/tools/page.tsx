@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, ChevronRight, Snowflake, TrendingUp } from "lucide-react";
+import { BarChart3, ChevronRight, Snowflake, Target, TrendingUp } from "lucide-react";
 import { useBudgetStore } from "@/store/useBudgetStore";
 import { useTranslation } from "@/lib/i18n/useTranslation";
 import { translateCategoryName } from "@/lib/i18n/translations";
 import { getMonthTransactions } from "@/lib/engines/budgetEngine";
 import { buildMonthlyReport } from "@/lib/engines/reportsEngine";
 import { isMortgageDebt, simulateSnowballPlan } from "@/lib/engines/debtEngine";
+import { summarizeSavingsGoals } from "@/lib/engines/goalsEngine";
 import {
   formatCurrency,
   formatShortMonthLabel,
@@ -30,6 +31,12 @@ export default function ToolsPage() {
     activeYear,
     activeMonth
   );
+
+  const goalsSummary = summarizeSavingsGoals({
+    goals: workspace.savingsGoals ?? [],
+    baseCurrency,
+    usdToHnl: activeRate,
+  });
 
   const debts = workspace.debts ?? [];
   const debtPlan = workspace.debtPlan ?? {
@@ -82,7 +89,80 @@ export default function ToolsPage() {
           </p>
         </div>
 
-        {/* Featured Card: Debt Snowball */}
+        {/* Featured Card 1: Savings Goals (Cuenta Objetivo) */}
+        <Link href="/goals" className="block group">
+          <Card className="transition-all hover:border-[#10B981]/50 hover:shadow-md space-y-4">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-100 to-teal-100 dark:from-emerald-500/20 dark:to-teal-500/20 text-[#10B981]">
+                <Target className="h-6 w-6" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-base sm:text-lg font-bold text-[var(--text)] group-hover:text-[#10B981] transition-colors">
+                  {t("tools.goalsTitle")}
+                </h2>
+                <p className="text-xs text-[var(--muted)] mt-0.5">
+                  {t("tools.goalsSubtitle")}
+                </p>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)] group-hover:translate-x-0.5 transition-transform" />
+            </div>
+
+            <div className="border-t border-[var(--border)] pt-3.5 space-y-3">
+              {goalsSummary.activeCount > 0 ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-medium text-[var(--muted)]">
+                        {t("tools.goalsTotalSaved")}
+                      </p>
+                      <p className="font-display text-xl font-bold text-[#10B981] tabular-nums">
+                        {formatCurrency(goalsSummary.totalSavedBase, baseCurrency)}
+                      </p>
+                    </div>
+                    <Badge variant="green">
+                      {t("tools.goalsActiveBadge", { count: goalsSummary.activeCount })}
+                    </Badge>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                      <div
+                        className="h-full rounded-full bg-[#10B981] transition-all duration-500"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, goalsSummary.overallProgressPct))}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="text-[11px] font-medium text-[var(--muted)] tabular-nums">
+                      {t("tools.goalsProgressPct", {
+                        pct: Math.round(goalsSummary.overallProgressPct),
+                        target: formatCurrency(goalsSummary.totalTargetBase, baseCurrency),
+                      })}
+                    </p>
+                  </div>
+
+                  {goalsSummary.topActiveGoal && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-200 max-w-full">
+                      <span className="h-2 w-2 rounded-full bg-[#10B981] shrink-0" />
+                      <span className="truncate">
+                        {t("tools.goalsTopChip", {
+                          name: goalsSummary.topActiveGoal.name,
+                        })}
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-[var(--muted)]">{t("tools.goalsEmptyTitle")}</p>
+                  <Badge variant="green">{t("tools.goalsEmptyCta")}</Badge>
+                </div>
+              )}
+            </div>
+          </Card>
+        </Link>
+
+        {/* Featured Card 2: Debt Snowball */}
         <Link href="/debt" className="block group">
           <Card className="transition-all hover:border-[#6D28D9]/50 hover:shadow-md space-y-4">
             <div className="flex items-center gap-3.5">

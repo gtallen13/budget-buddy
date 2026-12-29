@@ -25,6 +25,8 @@ const USER_COLLECTIONS = [
   "monthlyExchangeRates",
   "debts",
   "debtPayments",
+  "savingsGoals",
+  "savingsGoalEntries",
 ] as const;
 
 type UserCollectionName = (typeof USER_COLLECTIONS)[number];
@@ -127,6 +129,8 @@ export function rekeyWorkspaceUserId(
       cushionTipDismissed: false,
       updatedAt: new Date().toISOString(),
     },
+    savingsGoals: (ws.savingsGoals ?? []).map((g) => ({ ...g, userId: newUid })),
+    savingsGoalEntries: (ws.savingsGoalEntries ?? []).map((e) => ({ ...e, userId: newUid })),
   };
 }
 
@@ -173,6 +177,8 @@ function emptyIdsMap(): Record<UserCollectionName, string[]> {
     monthlyExchangeRates: [],
     debts: [],
     debtPayments: [],
+    savingsGoals: [],
+    savingsGoalEntries: [],
   };
 }
 
@@ -261,6 +267,8 @@ export class FirebaseRepository implements DataRepository {
       fetchUserCol<WorkspaceSnapshot["monthlyExchangeRates"][number]>("monthlyExchangeRates"),
       fetchUserCol<WorkspaceSnapshot["debts"][number]>("debts"),
       fetchUserCol<WorkspaceSnapshot["debtPayments"][number]>("debtPayments"),
+      fetchUserCol<NonNullable<WorkspaceSnapshot["savingsGoals"]>[number]>("savingsGoals"),
+      fetchUserCol<NonNullable<WorkspaceSnapshot["savingsGoalEntries"]>[number]>("savingsGoalEntries"),
     ]);
 
     const partialFailures: UserCollectionName[] = [];
@@ -301,6 +309,8 @@ export class FirebaseRepository implements DataRepository {
     const fxRes = readSettled<WorkspaceSnapshot["monthlyExchangeRates"][number]>(8, "monthlyExchangeRates");
     const debtRes = readSettled<WorkspaceSnapshot["debts"][number]>(9, "debts");
     const dpRes = readSettled<WorkspaceSnapshot["debtPayments"][number]>(10, "debtPayments");
+    const goalRes = readSettled<NonNullable<WorkspaceSnapshot["savingsGoals"]>[number]>(11, "savingsGoals");
+    const geRes = readSettled<NonNullable<WorkspaceSnapshot["savingsGoalEntries"]>[number]>(12, "savingsGoalEntries");
 
     if (!catRes.ok && !budRes.ok && !txRes.ok) {
       return {
@@ -312,7 +322,7 @@ export class FirebaseRepository implements DataRepository {
 
     const user = userDocSnap.data() as WorkspaceSnapshot["user"];
     const snapshot: WorkspaceSnapshot = {
-      version: 3,
+      version: 4,
       isDemoData: false,
       user: { ...user, id: uid },
       categories: catRes.ok ? dedupeById(uid, catRes.rows) : matchingCache?.categories ?? [],
@@ -343,6 +353,12 @@ export class FirebaseRepository implements DataRepository {
         cushionTipDismissed: false,
         updatedAt: user.updatedAt ?? new Date().toISOString(),
       },
+      savingsGoals: goalRes.ok
+        ? dedupeById(uid, goalRes.rows)
+        : matchingCache?.savingsGoals ?? [],
+      savingsGoalEntries: geRes.ok
+        ? dedupeById(uid, geRes.rows)
+        : matchingCache?.savingsGoalEntries ?? [],
     };
 
     await localRepository.save(snapshot);
@@ -396,6 +412,8 @@ export class FirebaseRepository implements DataRepository {
           monthlyExchangeRates: snapshot.monthlyExchangeRates,
           debts: snapshot.debts ?? [],
           debtPayments: snapshot.debtPayments ?? [],
+          savingsGoals: snapshot.savingsGoals ?? [],
+          savingsGoalEntries: snapshot.savingsGoalEntries ?? [],
         };
 
         const nextIdsRecord = emptyIdsMap();

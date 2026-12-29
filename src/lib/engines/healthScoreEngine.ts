@@ -3,6 +3,7 @@ import { round2 } from "@/lib/utils";
 import { translateCategoryName } from "@/lib/i18n/translations";
 import {
   computeBudgetTotals,
+  getEffectiveTransactionType,
   getReferenceDayForMonth,
 } from "./budgetEngine";
 import { getDaysInMonth, getWeeksInMonth } from "./currency";
@@ -97,10 +98,10 @@ export function calculateBudgetHealthScore(
   const positives: string[] = [];
   const improvements: string[] = [];
 
-  // 1. Budget Adherence (40 pts)
+  // 1. Budget Adherence (40 pts) — checks total outflow (Expenses + Savings) against Income
   const planBase = totals.totalIncome > 0 ? totals.totalIncome : budget?.totalIncome ?? 0;
-  const adherence = calculateAdherenceScore(planBase, totals.totalSpent);
-  if (planBase > 0 && totals.totalSpent <= planBase) {
+  const adherence = calculateAdherenceScore(planBase, totals.totalOutflow);
+  if (planBase > 0 && totals.totalOutflow <= planBase) {
     positives.push(
       isEs
         ? "Te mantuviste dentro de tu presupuesto mensual"
@@ -109,8 +110,8 @@ export function calculateBudgetHealthScore(
   } else if (planBase > 0) {
     improvements.push(
       isEs
-        ? "El gasto total superó tus ingresos del mes"
-        : "Overall spending has exceeded monthly income"
+        ? "El total de gastos y ahorros superó tus ingresos del mes"
+        : "Overall spending and savings exceeded monthly income"
     );
   } else {
     improvements.push(
@@ -120,13 +121,26 @@ export function calculateBudgetHealthScore(
     );
   }
 
-  // 2. Category Health (25 pts)
+  // 2. Category Health (25 pts) — exceeding a Savings target is celebrated, never penalized
   const allocatedSummaries = totals.categorySummaries.filter((s) => s.allocated > 0 || s.spent > 0);
   const totalCats = allocatedSummaries.length;
   const healthyCats = allocatedSummaries.filter((s) => !s.isOverBudget).length;
   const overCats = allocatedSummaries.filter((s) => s.isOverBudget);
+  const exceededSavingsCats = allocatedSummaries.filter((s) => s.isGoalExceeded);
   const categoryHealth =
     totalCats > 0 ? round2((healthyCats / totalCats) * 25) : 25;
+
+  if (exceededSavingsCats.length > 0) {
+    const firstSavingsName = translateCategoryName(
+      catMap.get(exceededSavingsCats[0].categoryId)?.name ?? "Savings",
+      lang
+    );
+    positives.push(
+      isEs
+        ? `Superaste tu meta de ahorro en ${firstSavingsName}`
+        : `Exceeded your savings plan in ${firstSavingsName}`
+    );
+  }
 
   if (overCats.length === 0 && totalCats > 0) {
     positives.push(
@@ -144,13 +158,18 @@ export function calculateBudgetHealthScore(
     }
   }
 
-  // 3. Weekly Progress (15 pts)
-  const monthlyBudget = totals.totalAllocated > 0 ? totals.totalAllocated : planBase;
-  const weeklyTarget = monthlyBudget > 0 ? monthlyBudget / weeksInMonth : 0;
+  // 3. Weekly Progress (15 pts) — true expenses only, so lump-sum savings deposits never penalize pace
+  const monthlyExpenseBudget =
+    totals.totalExpenseAllocated > 0
+      ? totals.totalExpenseAllocated
+      : totals.totalAllocated > 0
+        ? totals.totalAllocated
+        : planBase;
+  const weeklyTarget = monthlyExpenseBudget > 0 ? monthlyExpenseBudget / weeksInMonth : 0;
   const currentWeek = Math.min(weeksInMonth, Math.ceil(elapsedDays / 7));
   const weeklyTotals = Array.from({ length: currentWeek }, () => 0);
   for (const tx of transactions) {
-    if (tx.type !== "expense") continue;
+    if (getEffectiveTransactionType(tx, catMap) !== "expense") continue;
     const day = Number(tx.date.slice(8, 10)) || 1;
     const wIdx = Math.min(currentWeek - 1, Math.max(0, Math.floor((day - 1) / 7)));
     weeklyTotals[wIdx] = round2(weeklyTotals[wIdx] + tx.amountBaseCurrency);

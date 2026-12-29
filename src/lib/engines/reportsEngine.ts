@@ -7,7 +7,11 @@ import type {
 } from "@/types/models";
 import { round2 } from "@/lib/utils";
 import { translatePaymentMethodName } from "@/lib/i18n/translations";
-import { computeBudgetTotals, getMonthTransactions } from "./budgetEngine";
+import {
+  computeBudgetTotals,
+  getEffectiveTransactionType,
+  getMonthTransactions,
+} from "./budgetEngine";
 import { formatShortMonthLabel, getWeeksInMonth, shiftMonth } from "./currency";
 
 export interface CategoryReportItem {
@@ -23,6 +27,7 @@ export interface CategoryReportItem {
   percentOfBudget: number;
   weeklyTarget: number;
   isOverBudget: boolean;
+  isGoalExceeded?: boolean;
 }
 
 export interface PaymentMethodReportItem {
@@ -47,16 +52,21 @@ export interface MonthlyTrendPoint {
   income: number;
   spent: number;
   saved: number;
+  explicitSaved: number;
 }
 
 export interface MonthlyReportData {
   totalIncome: number;
-  totalSpent: number;
-  netSaved: number;
-  savingsRatePct: number;
+  totalSpent: number; // True expenses only
+  totalSaved: number; // Explicit logged Savings & Goal deposits
+  explicitSavingsRatePct: number; // totalSaved / totalIncome * 100
+  unspentCash: number; // totalIncome - totalSpent - totalSaved
+  netSaved: number; // totalIncome - totalSpent (= totalSaved + unspentCash)
+  savingsRatePct: number; // netSaved / totalIncome * 100
   lastMonthSpent: number;
   momDeltaPct: number | null;
-  categoryBreakdown: CategoryReportItem[];
+  categoryBreakdown: CategoryReportItem[]; // Expense categories only
+  savingsBreakdown: CategoryReportItem[]; // Savings & Investments categories
   topCategory: CategoryReportItem | null;
   paymentMethods: PaymentMethodReportItem[];
   topPaymentMethod: PaymentMethodReportItem | null;
@@ -101,24 +111,31 @@ export function buildMonthlyReport(params: {
   const catMap = new Map(categories.map((c) => [c.id, c]));
   const pmMap = new Map(paymentMethods.map((p) => [p.id, p]));
 
+  const totalSaved = totals.totalSaved;
+  const explicitSavingsRatePct =
+    totals.totalIncome > 0 ? round2((totalSaved / totals.totalIncome) * 100) : 0;
+  const unspentCash = round2(totals.totalIncome - totals.totalSpent - totalSaved);
   const netSaved = round2(totals.totalIncome - totals.totalSpent);
   const savingsRatePct =
     totals.totalIncome > 0 ? round2((netSaved / totals.totalIncome) * 100) : 0;
 
-  // Previous month comparison
+  // Previous month comparison (true expenses only)
   const prev = shiftMonth(year, month, -1);
   const prevBudget = budgets.find((b) => b.year === prev.year && b.month === prev.month) ?? null;
   const prevTxs = getMonthTransactions(allTransactions, prevBudget?.id ?? "", prev.year, prev.month);
   const lastMonthSpent = round2(
-    prevTxs.filter((t) => t.type === "expense").reduce((a, t) => a + t.amountBaseCurrency, 0)
+    prevTxs
+      .filter((t) => getEffectiveTransactionType(t, catMap) === "expense")
+      .reduce((a, t) => a + t.amountBaseCurrency, 0)
   );
   const momDeltaPct =
     lastMonthSpent > 0
       ? round2(((totals.totalSpent - lastMonthSpent) / lastMonthSpent) * 100)
       : null;
 
-  // Category Breakdown
+  // Expense Category Breakdown (excludes Savings categories)
   const categoryBreakdown: CategoryReportItem[] = totals.categorySummaries
+    .filter((s) => s.kind === "expense")
     .map((s) => {
       const cat = catMap.get(s.categoryId);
       return {
@@ -140,12 +157,37 @@ export function buildMonthlyReport(params: {
     .filter((item) => item.actual > 0 || item.planned > 0)
     .sort((a, b) => b.actual - a.actual);
 
+  // Savings & Investments Breakdown
+  const savingsBreakdown: CategoryReportItem[] = totals.categorySummaries
+    .filter((s) => s.kind === "savings")
+    .map((s) => {
+      const cat = catMap.get(s.categoryId);
+      return {
+        categoryId: s.categoryId,
+        name: cat?.name ?? "Savings",
+        color: cat?.color ?? "#10B981",
+        icon: cat?.icon ?? "piggy-bank",
+        archived: Boolean(cat?.archived),
+        planned: s.allocated,
+        actual: s.spent,
+        remaining: s.remaining,
+        percentOfSpending:
+          totalSaved > 0 ? round2((s.spent / totalSaved) * 100) : 0,
+        percentOfBudget: s.percentUsed,
+        weeklyTarget: s.weeklyTarget,
+        isOverBudget: false,
+        isGoalExceeded: s.isGoalExceeded,
+      };
+    })
+    .filter((item) => item.actual > 0 || item.planned > 0)
+    .sort((a, b) => b.actual - a.actual);
+
   const topCategory = categoryBreakdown.find((c) => c.actual > 0) ?? null;
 
-  // Payment Method Breakdown
+  // Payment Method Breakdown (true expenses only)
   const pmAgg = new Map<string, { name: string; type: PaymentMethodReportItem["type"]; total: number; count: number }>();
   for (const tx of transactions) {
-    if (tx.type !== "expense") continue;
+    if (getEffectiveTransactionType(tx, catMap) !== "expense") continue;
     const pm = tx.paymentMethodId ? pmMap.get(tx.paymentMethodId) : undefined;
     const key = pm ? pm.id : "pm_other_fallback";
     const existing = pmAgg.get(key);
@@ -193,13 +235,15 @@ export function buildMonthlyReport(params: {
         ? "Agrega un gasto para ver el desglose de métodos de pago."
         : "Add an expense to see your payment method breakdown.";
 
-  // Weekly Trend (W1 - W5)
+  // Weekly Trend (W1 - W5, true expenses only)
   const weeks = getWeeksInMonth(year, month);
+  const expenseTargetBase =
+    totals.totalExpenseAllocated > 0 ? totals.totalExpenseAllocated : totals.totalAllocated;
   const weeklyTarget =
-    totals.totalAllocated > 0 ? round2(totals.totalAllocated / weeks) : 0;
+    expenseTargetBase > 0 ? round2(expenseTargetBase / weeks) : 0;
   const weeklyBuckets = Array.from({ length: weeks }, () => 0);
   for (const tx of transactions) {
-    if (tx.type !== "expense") continue;
+    if (getEffectiveTransactionType(tx, catMap) !== "expense") continue;
     const day = Number(tx.date.slice(8, 10)) || 1;
     const idx = Math.min(weeks - 1, Math.max(0, Math.floor((day - 1) / 7)));
     weeklyBuckets[idx] = round2(weeklyBuckets[idx] + tx.amountBaseCurrency);
@@ -220,35 +264,43 @@ export function buildMonthlyReport(params: {
       (t) => (b && t.budgetId === b.id) || t.date.slice(0, 7) === key
     );
     if (mTxs.length === 0 && !b && i < -2) continue;
-    const income = round2(
-      mTxs.filter((t) => t.type === "income").reduce((a, t) => a + t.amountBaseCurrency, 0)
-    );
-    const spent = round2(
-      mTxs.filter((t) => t.type === "expense").reduce((a, t) => a + t.amountBaseCurrency, 0)
-    );
+    let income = 0;
+    let spent = 0;
+    let explicitSaved = 0;
+    for (const t of mTxs) {
+      const eff = getEffectiveTransactionType(t, catMap);
+      if (eff === "income") income = round2(income + t.amountBaseCurrency);
+      else if (eff === "savings") explicitSaved = round2(explicitSaved + t.amountBaseCurrency);
+      else spent = round2(spent + t.amountBaseCurrency);
+    }
     monthlyTrend.push({
       monthKey: key,
       label: formatShortMonthLabel(y, m, lang).split(" ")[0],
       income,
       spent,
       saved: round2(income - spent),
+      explicitSaved,
     });
   }
 
-  // Largest Transactions (Top 5 expenses)
+  // Largest Transactions (Top 5 true expenses)
   const largestTransactions = transactions
-    .filter((t) => t.type === "expense")
+    .filter((t) => getEffectiveTransactionType(t, catMap) === "expense")
     .sort((a, b) => b.amountBaseCurrency - a.amountBaseCurrency)
     .slice(0, 5);
 
   return {
     totalIncome: totals.totalIncome,
     totalSpent: totals.totalSpent,
+    totalSaved,
+    explicitSavingsRatePct,
+    unspentCash,
     netSaved,
     savingsRatePct,
     lastMonthSpent,
     momDeltaPct,
     categoryBreakdown,
+    savingsBreakdown,
     topCategory,
     paymentMethods: paymentMethodList,
     topPaymentMethod,

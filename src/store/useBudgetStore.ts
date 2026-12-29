@@ -5,6 +5,7 @@ import type {
   Budget,
   BudgetAllocation,
   Category,
+  CategoryKind,
   Currency,
   Debt,
   DebtType,
@@ -14,7 +15,14 @@ import type {
   QuickAllocateStrategy,
   RecurringExpense,
   RecurringIncome,
+  SavingsGoal,
+  SavingsGoalEntry,
+  SavingsGoalEntryType,
+  SavingsGoalFrequency,
+  SavingsGoalStatus,
+  SavingsGoalTemplate,
   Transaction,
+  TransactionType,
   UserProfile,
   WorkspaceSnapshot,
 } from "@/types/models";
@@ -25,9 +33,11 @@ import {
   buildDraftBudgetFromPrevious,
   computeBudgetTotals,
   ensureUnallocatedCategory,
+  getCategoryKind,
   getMonthTransactions,
   recordAllocationAdjustment,
 } from "@/lib/engines/budgetEngine";
+import { getDefaultSavingsCategoryId } from "@/lib/engines/goalsEngine";
 import {
   convertCurrency,
   DEFAULT_USD_TO_HNL,
@@ -73,8 +83,9 @@ import { localRepository } from "@/lib/storage/localRepository";
 
 export interface QuickAddModalState {
   open: boolean;
-  defaultType: "expense" | "income";
+  defaultType: TransactionType;
   editingTransaction: Transaction | null;
+  defaultGoalId?: string | null;
 }
 
 export type TutorialPreference = "auto" | "hint" | "none";
@@ -171,7 +182,11 @@ interface BudgetStoreState {
 
   // Modals & Navigation
   setActiveMonth: (year: number, month: number) => void;
-  openQuickAdd: (defaultType?: "expense" | "income", editing?: Transaction | null) => void;
+  openQuickAdd: (
+    defaultType?: TransactionType,
+    editing?: Transaction | null,
+    defaultGoalId?: string | null
+  ) => void;
   closeQuickAdd: () => void;
   setExchangeRateModalOpen: (open: boolean) => void;
 
@@ -226,7 +241,7 @@ interface BudgetStoreState {
 
   // Transactions
   addTransaction: (input: {
-    type: "expense" | "income";
+    type: TransactionType;
     amountOriginal: number;
     currency: Currency;
     categoryId?: string;
@@ -235,11 +250,12 @@ interface BudgetStoreState {
     description?: string;
     notes?: string;
     date: string;
+    goalId?: string;
   }) => Promise<void>;
   updateTransaction: (
     txId: string,
     patch: Partial<{
-      type: "expense" | "income";
+      type: TransactionType;
       amountOriginal: number;
       currency: Currency;
       categoryId: string;
@@ -255,8 +271,16 @@ interface BudgetStoreState {
   confirmRecurringTransaction: (txId: string, actualAmountOriginal?: number) => Promise<void>;
 
   // Categories (never hard-deleted)
-  addCategory: (input: { name: string; icon: string; color: string }) => Promise<void>;
-  updateCategory: (id: string, patch: Partial<Pick<Category, "name" | "icon" | "color">>) => Promise<void>;
+  addCategory: (input: {
+    name: string;
+    icon: string;
+    color: string;
+    kind?: CategoryKind;
+  }) => Promise<void>;
+  updateCategory: (
+    id: string,
+    patch: Partial<Pick<Category, "name" | "icon" | "color" | "kind">>
+  ) => Promise<void>;
   archiveCategory: (id: string) => Promise<void>;
   restoreCategory: (id: string) => Promise<void>;
 
@@ -333,6 +357,57 @@ interface BudgetStoreState {
   deleteDebtPayment: (paymentId: string) => Promise<void>;
   setDebtExtraMonthlyPayment: (amount: number) => Promise<void>;
   dismissDebtCushionTip: () => Promise<void>;
+
+  // Savings Goals (Cuenta Objetivo)
+  addSavingsGoal: (input: {
+    name: string;
+    template?: SavingsGoalTemplate;
+    icon: string;
+    color: string;
+    currency: Currency;
+    targetAmount: number;
+    currentBalance?: number;
+    targetDate?: string;
+    contributionAmount?: number;
+    frequency?: SavingsGoalFrequency;
+    annualInterestRate?: number;
+    categoryId?: string;
+    notes?: string;
+  }) => Promise<SavingsGoal | null>;
+  updateSavingsGoal: (
+    id: string,
+    patch: Partial<{
+      name: string;
+      template?: SavingsGoalTemplate;
+      icon: string;
+      color: string;
+      currency: Currency;
+      targetAmount: number;
+      currentBalance: number;
+      targetDate?: string;
+      contributionAmount?: number;
+      frequency?: SavingsGoalFrequency;
+      annualInterestRate: number;
+      categoryId?: string;
+      status: SavingsGoalStatus;
+      notes?: string;
+    }>
+  ) => Promise<void>;
+  deleteSavingsGoal: (id: string) => Promise<void>;
+  logGoalActivity: (input: {
+    goalId: string;
+    type: SavingsGoalEntryType;
+    amountOriginal: number;
+    currency: Currency;
+    date: string;
+    linkToBudget?: boolean;
+    categoryId?: string;
+    paymentMethodId?: string;
+    notes?: string;
+    descriptionPrefix?: string;
+    markCompleted?: boolean;
+  }) => Promise<void>;
+  deleteGoalEntry: (entryId: string) => Promise<void>;
 }
 
 const GENERIC_USER_NAMES = new Set(["", "friend", "amigo", "google user"]);
@@ -395,6 +470,8 @@ function finalizeWorkspace(
   const refDate = ws.isDemoData ? new Date(2026, 6, 14, 12, 0, 0) : new Date();
   const debts = ws.debts ?? [];
   const debtPayments = ws.debtPayments ?? [];
+  const savingsGoals = ws.savingsGoals ?? [];
+  const savingsGoalEntries = ws.savingsGoalEntries ?? [];
   const debtPlan = ws.debtPlan ?? {
     extraMonthlyPayment: 0,
     cushionTipDismissed: false,
@@ -422,6 +499,8 @@ function finalizeWorkspace(
     existingUnlocks: ws.achievementUnlocks,
     debts,
     debtPayments,
+    savingsGoals,
+    savingsGoalEntries,
   });
 
   return {
@@ -433,6 +512,8 @@ function finalizeWorkspace(
     debts,
     debtPayments,
     debtPlan,
+    savingsGoals,
+    savingsGoalEntries,
     user: {
       ...ws.user,
       language: lang,
@@ -459,6 +540,7 @@ function migrateWorkspace(ws: WorkspaceSnapshot): { ws: WorkspaceSnapshot; migra
         name: "Loans",
         icon: "landmark",
         color: "#0EA5E9",
+        kind: "expense",
         archived: false,
         createdAt: now,
         updatedAt: now,
@@ -472,6 +554,7 @@ function migrateWorkspace(ws: WorkspaceSnapshot): { ws: WorkspaceSnapshot; migra
         name: "Credit Cards",
         icon: "credit-card",
         color: "#E11D48",
+        kind: "expense",
         archived: false,
         createdAt: now,
         updatedAt: now,
@@ -497,6 +580,24 @@ function migrateWorkspace(ws: WorkspaceSnapshot): { ws: WorkspaceSnapshot; migra
         cushionTipDismissed: false,
         updatedAt: now,
       },
+    };
+    migrated = true;
+  }
+
+  if (
+    (nextWs.version ?? 1) < 4 ||
+    !nextWs.savingsGoals ||
+    !nextWs.savingsGoalEntries ||
+    nextWs.categories.some((c) => !c.isSystem && !c.kind)
+  ) {
+    nextWs = {
+      ...nextWs,
+      version: 4,
+      categories: nextWs.categories.map((c) =>
+        c.isSystem || c.kind ? c : { ...c, kind: getCategoryKind(c) }
+      ),
+      savingsGoals: nextWs.savingsGoals ?? [],
+      savingsGoalEntries: nextWs.savingsGoalEntries ?? [],
     };
     migrated = true;
   }
@@ -1241,6 +1342,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         patch.baseCurrency && patch.baseCurrency !== ws.user.baseCurrency;
       let transactions = ws.transactions;
       let debtPayments = ws.debtPayments ?? [];
+      let savingsGoalEntries = ws.savingsGoalEntries ?? [];
       let debtPlan = ws.debtPlan ?? {
         extraMonthlyPayment: 0,
         cushionTipDismissed: false,
@@ -1272,6 +1374,15 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
             p.exchangeRate || DEFAULT_USD_TO_HNL
           ),
         }));
+        savingsGoalEntries = savingsGoalEntries.map((e) => ({
+          ...e,
+          amountBaseCurrency: convertCurrency(
+            e.amountOriginal,
+            e.currency,
+            nextCur,
+            e.exchangeRate || DEFAULT_USD_TO_HNL
+          ),
+        }));
         debtPlan = {
           ...debtPlan,
           extraMonthlyPayment: convertCurrency(
@@ -1289,6 +1400,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           ...ws,
           transactions,
           debtPayments,
+          savingsGoalEntries,
           debtPlan,
           user: {
             ...ws.user,
@@ -1324,19 +1436,25 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       }
     },
 
-    openQuickAdd: (defaultType = "expense", editingTransaction = null) => {
+    openQuickAdd: (defaultType = "expense", editingTransaction = null, defaultGoalId = null) => {
       set({
         quickAddModal: {
           open: true,
           defaultType: editingTransaction ? editingTransaction.type : defaultType,
           editingTransaction,
+          defaultGoalId: editingTransaction ? editingTransaction.goalId ?? null : defaultGoalId,
         },
       });
     },
 
     closeQuickAdd: () => {
       set({
-        quickAddModal: { open: false, defaultType: "expense", editingTransaction: null },
+        quickAddModal: {
+          open: false,
+          defaultType: "expense",
+          editingTransaction: null,
+          defaultGoalId: null,
+        },
       });
     },
 
@@ -1644,6 +1762,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     addTransaction: async (input) => {
       const ws = get().workspace;
       if (!ws) return;
+      const now = new Date().toISOString();
       const cleanDate = input.date || getTodayDateOnly();
       const [yStr, mStr] = cleanDate.split("-");
       const year = Number(yStr) || get().activeYear;
@@ -1664,6 +1783,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           baseCurrency: ws.user.baseCurrency,
           usdToHnl: rate,
           activateImmediately: budgets.length === 0,
+          lang: get().language,
         });
         targetBudget = created.budget;
         budgets = [targetBudget, ...budgets];
@@ -1676,29 +1796,106 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         rate
       );
 
+      const txId = generateId("tx");
+      const linkedGoal =
+        input.type === "savings" && input.goalId
+          ? (ws.savingsGoals ?? []).find((g) => g.id === input.goalId)
+          : undefined;
+      const goalEntryId = linkedGoal ? generateId("ge") : undefined;
+
+      const resolvedCategoryId =
+        input.type === "income"
+          ? undefined
+          : input.categoryId ??
+            (input.type === "savings"
+              ? linkedGoal?.categoryId ?? getDefaultSavingsCategoryId(ws.categories)
+              : undefined);
+
+      const fallbackDesc =
+        input.type === "income"
+          ? "Income"
+          : input.type === "savings"
+            ? linkedGoal
+              ? linkedGoal.name
+              : "Savings"
+            : "Expense";
+
       const newTx: Transaction = {
-        id: generateId("tx"),
+        id: txId,
         userId: ws.user.id,
         budgetId: targetBudget.id,
         type: input.type,
-        categoryId: input.type === "expense" ? input.categoryId : undefined,
-        paymentMethodId: input.type === "expense" ? input.paymentMethodId : undefined,
+        categoryId: resolvedCategoryId,
+        paymentMethodId: input.type === "income" ? undefined : input.paymentMethodId,
         sourceName: input.type === "income" ? input.sourceName || input.description : undefined,
         amountOriginal: round2(input.amountOriginal),
         currency: input.currency,
         exchangeRate: rate,
         amountBaseCurrency: amountBase,
-        description: input.description?.trim() || input.sourceName?.trim() || (input.type === "income" ? "Income" : "Expense"),
+        description: input.description?.trim() || input.sourceName?.trim() || fallbackDesc,
         notes: input.notes?.trim() || undefined,
         date: cleanDate,
-        createdAt: new Date().toISOString(),
+        goalId: linkedGoal?.id,
+        goalEntryId,
+        createdAt: now,
       };
+
+      let savingsGoals = ws.savingsGoals ?? [];
+      let savingsGoalEntries = ws.savingsGoalEntries ?? [];
+
+      if (linkedGoal && goalEntryId) {
+        const appliedToGoal = convertCurrency(
+          input.amountOriginal,
+          input.currency,
+          linkedGoal.currency,
+          rate
+        );
+        const balanceBefore = linkedGoal.currentBalance;
+        const balanceAfter = round2(balanceBefore + appliedToGoal);
+        const reachedNow =
+          linkedGoal.targetAmount > 0 && balanceAfter >= linkedGoal.targetAmount - 0.005;
+
+        const newEntry: SavingsGoalEntry = {
+          id: goalEntryId,
+          userId: ws.user.id,
+          goalId: linkedGoal.id,
+          type: "deposit",
+          amountOriginal: round2(input.amountOriginal),
+          currency: input.currency,
+          exchangeRate: rate,
+          amountBaseCurrency: amountBase,
+          amountAppliedToGoal: appliedToGoal,
+          balanceBefore,
+          balanceAfter,
+          date: cleanDate,
+          linkedTransactionId: txId,
+          notes: input.notes?.trim() || undefined,
+          createdAt: now,
+        };
+
+        savingsGoals = savingsGoals.map((g) => {
+          if (g.id !== linkedGoal.id) return g;
+          const nextStatus: SavingsGoalStatus =
+            g.status === "archived" ? "archived" : reachedNow ? "completed" : "active";
+          return {
+            ...g,
+            currentBalance: balanceAfter,
+            status: nextStatus,
+            completedAt: nextStatus === "completed" ? g.completedAt ?? now : undefined,
+            archivedAt: nextStatus === "archived" ? g.archivedAt ?? now : undefined,
+            updatedAt: now,
+          };
+        });
+        savingsGoalEntries = [newEntry, ...savingsGoalEntries];
+      }
 
       set({ activeYear: year, activeMonth: month });
       await persist({
         ...ws,
         budgets,
         transactions: [newTx, ...ws.transactions],
+        savingsGoals,
+        savingsGoalEntries,
       });
     },
 
@@ -1745,10 +1942,16 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
             p.id === target.debtPaymentId ? { ...p, linkedTransactionId: undefined } : p
           )
         : ws.debtPayments ?? [];
+      const savingsGoalEntries = target?.goalEntryId
+        ? (ws.savingsGoalEntries ?? []).map((e) =>
+            e.id === target.goalEntryId ? { ...e, linkedTransactionId: undefined } : e
+          )
+        : ws.savingsGoalEntries ?? [];
       await persist({
         ...ws,
         transactions: ws.transactions.filter((tx) => tx.id !== txId),
         debtPayments,
+        savingsGoalEntries,
       });
     },
 
@@ -1763,7 +1966,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       });
     },
 
-    addCategory: async ({ name, icon, color }) => {
+    addCategory: async ({ name, icon, color, kind }) => {
       const ws = get().workspace;
       if (!ws) return;
       const now = new Date().toISOString();
@@ -1773,6 +1976,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         name: name.trim(),
         icon,
         color,
+        kind: kind ?? "expense",
         archived: false,
         createdAt: now,
         updatedAt: now,
@@ -2358,6 +2562,293 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         ...ws,
         debtPlan,
         user: { ...ws.user, debtPlan },
+      });
+    },
+
+    addSavingsGoal: async (input) => {
+      const ws = get().workspace;
+      if (!ws) return null;
+      const now = new Date().toISOString();
+      const targetAmount = round2(Math.max(0.01, input.targetAmount));
+      const currentBalance = round2(Math.max(0, input.currentBalance ?? 0));
+      const reached = currentBalance >= targetAmount - 0.005;
+      const contributionAmount =
+        input.contributionAmount !== undefined &&
+        Number.isFinite(input.contributionAmount) &&
+        input.contributionAmount > 0
+          ? round2(input.contributionAmount)
+          : undefined;
+      const annualInterestRate = round2(
+        Math.max(0, Math.min(100, Number(input.annualInterestRate) || 0))
+      );
+
+      const next: SavingsGoal = {
+        id: generateId("goal"),
+        userId: ws.user.id,
+        name: input.name.trim(),
+        template: input.template ?? "custom",
+        icon: input.icon || "target",
+        color: input.color || "#10B981",
+        currency: input.currency,
+        targetAmount,
+        currentBalance,
+        targetDate: input.targetDate?.trim() || undefined,
+        contributionAmount,
+        frequency: input.frequency ?? "monthly",
+        annualInterestRate,
+        categoryId: input.categoryId ?? getDefaultSavingsCategoryId(ws.categories),
+        status: reached ? "completed" : "active",
+        notes: input.notes?.trim() || undefined,
+        completedAt: reached ? now : undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await persist({
+        ...ws,
+        savingsGoals: [...(ws.savingsGoals ?? []), next],
+      });
+      return next;
+    },
+
+    updateSavingsGoal: async (id, patch) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const now = new Date().toISOString();
+      const savingsGoals = (ws.savingsGoals ?? []).map((g) => {
+        if (g.id !== id) return g;
+        const targetAmount =
+          patch.targetAmount !== undefined
+            ? round2(Math.max(0.01, patch.targetAmount))
+            : g.targetAmount;
+        const currentBalance =
+          patch.currentBalance !== undefined
+            ? round2(Math.max(0, patch.currentBalance))
+            : g.currentBalance;
+        const annualInterestRate =
+          patch.annualInterestRate !== undefined
+            ? round2(Math.max(0, Math.min(100, patch.annualInterestRate)))
+            : g.annualInterestRate;
+        const contributionAmount =
+          patch.contributionAmount !== undefined
+            ? patch.contributionAmount > 0
+              ? round2(patch.contributionAmount)
+              : undefined
+            : g.contributionAmount;
+        const reached = currentBalance >= targetAmount - 0.005;
+        let nextStatus: SavingsGoalStatus = patch.status ?? g.status;
+        if (patch.status === undefined && g.status !== "archived") {
+          nextStatus = reached ? "completed" : "active";
+        }
+        return {
+          ...g,
+          ...patch,
+          name: patch.name !== undefined ? patch.name.trim() : g.name,
+          targetAmount,
+          currentBalance,
+          annualInterestRate,
+          contributionAmount,
+          targetDate:
+            patch.targetDate !== undefined ? patch.targetDate.trim() || undefined : g.targetDate,
+          notes: patch.notes !== undefined ? patch.notes.trim() || undefined : g.notes,
+          status: nextStatus,
+          completedAt:
+            nextStatus === "completed" ? g.completedAt ?? now : undefined,
+          archivedAt:
+            nextStatus === "archived" ? g.archivedAt ?? now : undefined,
+          updatedAt: now,
+        };
+      });
+      await persist({ ...ws, savingsGoals });
+    },
+
+    deleteSavingsGoal: async (id) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const transactions = ws.transactions.map((tx) =>
+        tx.goalId === id ? { ...tx, goalId: undefined, goalEntryId: undefined } : tx
+      );
+      await persist({
+        ...ws,
+        savingsGoals: (ws.savingsGoals ?? []).filter((g) => g.id !== id),
+        savingsGoalEntries: (ws.savingsGoalEntries ?? []).filter((e) => e.goalId !== id),
+        transactions,
+      });
+    },
+
+    logGoalActivity: async (input) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const goal = (ws.savingsGoals ?? []).find((g) => g.id === input.goalId);
+      if (!goal || !Number.isFinite(input.amountOriginal) || input.amountOriginal <= 0) return;
+
+      const now = new Date().toISOString();
+      const cleanDate = input.date || getTodayDateOnly();
+      const [yStr, mStr] = cleanDate.split("-");
+      const year = Number(yStr) || get().activeYear;
+      const month = Number(mStr) || get().activeMonth;
+      const rate = getExchangeRateForMonth(ws.monthlyExchangeRates, year, month);
+
+      const amountBaseCurrency = convertCurrency(
+        input.amountOriginal,
+        input.currency,
+        ws.user.baseCurrency,
+        rate
+      );
+      const amountAppliedToGoal = convertCurrency(
+        input.amountOriginal,
+        input.currency,
+        goal.currency,
+        rate
+      );
+
+      const balanceBefore = goal.currentBalance;
+      const balanceAfter =
+        input.type === "deposit"
+          ? round2(balanceBefore + amountAppliedToGoal)
+          : round2(Math.max(0, balanceBefore - amountAppliedToGoal));
+
+      const entryId = generateId("ge");
+      let linkedTransactionId: string | undefined;
+      let budgets = [...ws.budgets];
+      let transactions = [...ws.transactions];
+
+      // Only deposits can link to the monthly budget (creating a Savings transaction, never an Expense)
+      if (input.type === "deposit" && input.linkToBudget !== false) {
+        let targetBudget = budgets.find((b) => b.year === year && b.month === month);
+        if (!targetBudget) {
+          const created = buildDraftBudgetFromPrevious({
+            userId: ws.user.id,
+            year,
+            month,
+            previousBudget: budgets[0] ?? null,
+            categories: ws.categories,
+            recurringExpenses: [],
+            recurringIncome: [],
+            baseCurrency: ws.user.baseCurrency,
+            usdToHnl: rate,
+            activateImmediately: budgets.length === 0,
+            lang: get().language,
+          });
+          targetBudget = created.budget;
+          budgets = [targetBudget, ...budgets];
+        }
+
+        const catId =
+          input.categoryId ?? goal.categoryId ?? getDefaultSavingsCategoryId(ws.categories);
+        const defaultPm = ws.paymentMethods.find((p) => !p.archived && p.type === "debit")
+          ?? ws.paymentMethods.find((p) => !p.archived);
+        const prefix =
+          input.descriptionPrefix ??
+          (get().language === "es" ? "Aporte a meta" : "Goal deposit");
+        const txId = generateId("tx");
+        linkedTransactionId = txId;
+
+        const linkedTx: Transaction = {
+          id: txId,
+          userId: ws.user.id,
+          budgetId: targetBudget.id,
+          type: "savings",
+          categoryId: catId,
+          paymentMethodId: input.paymentMethodId ?? defaultPm?.id,
+          amountOriginal: round2(input.amountOriginal),
+          currency: input.currency,
+          exchangeRate: rate,
+          amountBaseCurrency,
+          description: `${prefix}: ${goal.name}`,
+          notes: input.notes?.trim() || undefined,
+          date: cleanDate,
+          goalId: goal.id,
+          goalEntryId: entryId,
+          createdAt: now,
+        };
+        transactions = [linkedTx, ...transactions];
+      }
+
+      const newEntry: SavingsGoalEntry = {
+        id: entryId,
+        userId: ws.user.id,
+        goalId: goal.id,
+        type: input.type,
+        amountOriginal: round2(input.amountOriginal),
+        currency: input.currency,
+        exchangeRate: rate,
+        amountBaseCurrency,
+        amountAppliedToGoal,
+        balanceBefore,
+        balanceAfter,
+        date: cleanDate,
+        linkedTransactionId,
+        notes: input.notes?.trim() || undefined,
+        createdAt: now,
+      };
+
+      const reachedNow =
+        input.type === "deposit" &&
+        goal.targetAmount > 0 &&
+        balanceAfter >= goal.targetAmount - 0.005;
+
+      const savingsGoals = (ws.savingsGoals ?? []).map((g) => {
+        if (g.id !== goal.id) return g;
+        let nextStatus: SavingsGoalStatus = g.status;
+        if (input.markCompleted) {
+          nextStatus = "completed";
+        } else if (reachedNow && g.status !== "archived") {
+          nextStatus = "completed";
+        }
+        return {
+          ...g,
+          currentBalance: balanceAfter,
+          status: nextStatus,
+          completedAt: nextStatus === "completed" ? g.completedAt ?? now : undefined,
+          archivedAt: nextStatus === "archived" ? g.archivedAt ?? now : undefined,
+          updatedAt: now,
+        };
+      });
+
+      await persist({
+        ...ws,
+        budgets,
+        transactions,
+        savingsGoals,
+        savingsGoalEntries: [newEntry, ...(ws.savingsGoalEntries ?? [])],
+      });
+    },
+
+    deleteGoalEntry: async (entryId) => {
+      const ws = get().workspace;
+      if (!ws) return;
+      const entry = (ws.savingsGoalEntries ?? []).find((e) => e.id === entryId);
+      if (!entry) return;
+      const now = new Date().toISOString();
+
+      const savingsGoals = (ws.savingsGoals ?? []).map((g) => {
+        if (g.id !== entry.goalId) return g;
+        const nextBalance =
+          entry.type === "deposit"
+            ? round2(Math.max(0, g.currentBalance - entry.amountAppliedToGoal))
+            : round2(g.currentBalance + entry.amountAppliedToGoal);
+        const reached = g.targetAmount > 0 && nextBalance >= g.targetAmount - 0.005;
+        const nextStatus: SavingsGoalStatus =
+          g.status === "archived" ? "archived" : reached ? "completed" : "active";
+        return {
+          ...g,
+          currentBalance: nextBalance,
+          status: nextStatus,
+          completedAt: nextStatus === "completed" ? g.completedAt ?? now : undefined,
+          updatedAt: now,
+        };
+      });
+
+      const transactions = entry.linkedTransactionId
+        ? ws.transactions.filter((tx) => tx.id !== entry.linkedTransactionId)
+        : ws.transactions;
+
+      await persist({
+        ...ws,
+        savingsGoals,
+        savingsGoalEntries: (ws.savingsGoalEntries ?? []).filter((e) => e.id !== entryId),
+        transactions,
       });
     },
   };

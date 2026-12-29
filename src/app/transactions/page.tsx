@@ -18,7 +18,7 @@ import {
   translateCategoryName,
   translatePaymentMethodName,
 } from "@/lib/i18n/translations";
-import { getMonthTransactions } from "@/lib/engines/budgetEngine";
+import { getEffectiveTransactionType, getMonthTransactions } from "@/lib/engines/budgetEngine";
 import { formatCurrency, getDaysInMonth, getMonthKey } from "@/lib/engines/currency";
 import { formatFullDate, formatShortDate, cn } from "@/lib/utils";
 import { Card } from "@/components/ui/Card";
@@ -29,7 +29,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { CategoryIcon } from "@/components/ui/CategoryIcon";
 import { Tooltip } from "@/components/ui/Tooltip";
 
-type TabMode = "all" | "expense" | "income";
+type TabMode = "all" | "expense" | "savings" | "income";
 type ViewMode = "list" | "calendar";
 
 export default function TransactionsPage() {
@@ -69,14 +69,18 @@ export default function TransactionsPage() {
   const pmMap = new Map(workspace.paymentMethods.map((p) => [p.id, p]));
 
   const totalExpenses = monthTxs
-    .filter((tItem) => tItem.type === "expense")
+    .filter((tItem) => getEffectiveTransactionType(tItem, catMap) === "expense")
+    .reduce((a, tItem) => a + tItem.amountBaseCurrency, 0);
+  const totalSaved = monthTxs
+    .filter((tItem) => getEffectiveTransactionType(tItem, catMap) === "savings")
     .reduce((a, tItem) => a + tItem.amountBaseCurrency, 0);
   const totalIncome = monthTxs
-    .filter((tItem) => tItem.type === "income")
+    .filter((tItem) => getEffectiveTransactionType(tItem, catMap) === "income")
     .reduce((a, tItem) => a + tItem.amountBaseCurrency, 0);
 
   const filtered = monthTxs.filter((tx) => {
-    if (tab !== "all" && tx.type !== tab) return false;
+    const effType = getEffectiveTransactionType(tx, catMap);
+    if (tab !== "all" && effType !== tab) return false;
     if (categoryFilter !== "all" && tx.categoryId !== categoryFilter) return false;
     if (pmFilter !== "all" && tx.paymentMethodId !== pmFilter) return false;
     if (search.trim()) {
@@ -104,12 +108,17 @@ export default function TransactionsPage() {
   const daysInMonth = getDaysInMonth(activeYear, activeMonth);
   const firstWeekday = new Date(activeYear, activeMonth - 1, 1).getDay();
   const monthKey = getMonthKey(activeYear, activeMonth);
-  const dayStats = new Map<number, { income: number; expense: number; txs: Transaction[] }>();
+  const dayStats = new Map<
+    number,
+    { income: number; expense: number; savings: number; txs: Transaction[] }
+  >();
   for (const tx of filtered) {
     const d = Number(tx.date.slice(8, 10));
     if (!d) continue;
-    const entry = dayStats.get(d) ?? { income: 0, expense: 0, txs: [] };
-    if (tx.type === "income") entry.income += tx.amountBaseCurrency;
+    const entry = dayStats.get(d) ?? { income: 0, expense: 0, savings: 0, txs: [] };
+    const effType = getEffectiveTransactionType(tx, catMap);
+    if (effType === "income") entry.income += tx.amountBaseCurrency;
+    else if (effType === "savings") entry.savings += tx.amountBaseCurrency;
     else entry.expense += tx.amountBaseCurrency;
     entry.txs.push(tx);
     dayStats.set(d, entry);
@@ -118,22 +127,31 @@ export default function TransactionsPage() {
   const headerGradient =
     tab === "expense"
       ? "from-[#EF4444] to-rose-500"
-      : tab === "income"
-        ? "from-[#10B981] to-emerald-600"
-        : "from-[#6D28D9] to-[#7C3AED]";
+      : tab === "savings"
+        ? "from-teal-600 to-emerald-600"
+        : tab === "income"
+          ? "from-[#10B981] to-emerald-600"
+          : "from-[#6D28D9] to-[#7C3AED]";
 
   const headerLabel =
     tab === "expense"
       ? t("tx.totalSpent")
-      : tab === "income"
-        ? t("tx.totalIncome")
-        : t("tx.netBalance");
+      : tab === "savings"
+        ? t("rep.totalSaved")
+        : tab === "income"
+          ? t("tx.totalIncome")
+          : t("tx.netBalance");
   const headerValue =
     tab === "expense"
       ? totalExpenses
-      : tab === "income"
-        ? totalIncome
-        : totalIncome - totalExpenses;
+      : tab === "savings"
+        ? totalSaved
+        : tab === "income"
+          ? totalIncome
+          : totalIncome - totalExpenses - totalSaved;
+
+  const quickAddDefault =
+    tab === "income" ? "income" : tab === "savings" ? "savings" : "expense";
 
   const weekdays = getWeekdayLabels(language);
 
@@ -184,21 +202,29 @@ export default function TransactionsPage() {
             variant="secondary"
             tooltip={t("btip.addTx")}
             className="bg-white text-slate-900 hover:bg-white/90"
-            onClick={() => openQuickAdd(tab === "income" ? "income" : "expense")}
+            onClick={() => openQuickAdd(quickAddDefault)}
           >
             <Plus className="h-4 w-4" />
-            {tab === "income" ? t("tx.addIncome") : t("common.add")}
+            {tab === "income"
+              ? t("tx.addIncome")
+              : tab === "savings"
+                ? t("tx.addSavings")
+                : t("common.add")}
           </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5">
         {(
           [
             { key: "all", label: t("tx.allTab", { count: monthTxs.length }) },
             {
               key: "expense",
               label: t("tx.expensesTab", { amount: formatCurrency(totalExpenses, baseCurrency) }),
+            },
+            {
+              key: "savings",
+              label: t("tx.savingsTab", { amount: formatCurrency(totalSaved, baseCurrency) }),
             },
             {
               key: "income",
@@ -215,9 +241,11 @@ export default function TransactionsPage() {
               tab === item.key
                 ? item.key === "expense"
                   ? "bg-[#EF4444] text-white"
-                  : item.key === "income"
-                    ? "bg-[#10B981] text-white"
-                    : "bg-[#6D28D9] text-white"
+                  : item.key === "savings"
+                    ? "bg-teal-600 text-white"
+                    : item.key === "income"
+                      ? "bg-[#10B981] text-white"
+                      : "bg-[#6D28D9] text-white"
                 : "text-[var(--muted)] hover:text-[var(--text)]"
             )}
           >
@@ -276,9 +304,13 @@ export default function TransactionsPage() {
             title={t("tx.emptyTitle")}
             description={t("tx.emptyDesc")}
             action={
-              <Button onClick={() => openQuickAdd(tab === "income" ? "income" : "expense")}>
+              <Button onClick={() => openQuickAdd(quickAddDefault)}>
                 <Plus className="h-4 w-4" />
-                {tab === "income" ? t("tx.addIncome") : t("tx.addTransaction")}
+                {tab === "income"
+                  ? t("tx.addIncome")
+                  : tab === "savings"
+                    ? t("tx.addSavings")
+                    : t("tx.addTransaction")}
               </Button>
             }
           />
@@ -298,7 +330,9 @@ export default function TransactionsPage() {
                   {items.map((tx) => {
                     const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
                     const pm = tx.paymentMethodId ? pmMap.get(tx.paymentMethodId) : undefined;
-                    const isIncome = tx.type === "income";
+                    const effType = getEffectiveTransactionType(tx, catMap);
+                    const isIncome = effType === "income";
+                    const isSavings = effType === "savings";
                     return (
                       <button
                         key={tx.id}
@@ -308,14 +342,19 @@ export default function TransactionsPage() {
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <CategoryIcon
-                            icon={isIncome ? "trending-up" : cat?.icon ?? "tag"}
-                            color={isIncome ? "#10B981" : cat?.color ?? "#64748B"}
+                            icon={isIncome ? "trending-up" : cat?.icon ?? (isSavings ? "piggy-bank" : "tag")}
+                            color={isIncome ? "#10B981" : cat?.color ?? (isSavings ? "#14B8A6" : "#64748B")}
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <p className="truncate text-sm font-semibold text-[var(--text)]">
                                 {tx.description || tx.sourceName || t("nav.transactions")}
                               </p>
+                              {tx.goalEntryId && (
+                                <Badge variant="green" className="text-[10px] py-0.5 px-2">
+                                  {t("goals.txBadge")}
+                                </Badge>
+                              )}
                               {tx.debtPaymentId && (
                                 <Badge variant="purple" className="text-[10px] py-0.5 px-2">
                                   {t("debt.txBadge")}
@@ -337,14 +376,20 @@ export default function TransactionsPage() {
                         <p
                           className={cn(
                             "shrink-0 font-display text-sm font-bold tabular-nums",
-                            isIncome ? "text-[#10B981]" : "text-[var(--text)]"
+                            isIncome
+                              ? "text-[#10B981]"
+                              : isSavings
+                                ? "text-teal-600 dark:text-teal-400"
+                                : "text-[var(--text)]"
                           )}
                         >
-                          {formatCurrency(
-                            isIncome ? tx.amountBaseCurrency : -tx.amountBaseCurrency,
-                            baseCurrency,
-                            { signed: isIncome }
-                          )}
+                          {isSavings
+                            ? formatCurrency(tx.amountBaseCurrency, baseCurrency)
+                            : formatCurrency(
+                                isIncome ? tx.amountBaseCurrency : -tx.amountBaseCurrency,
+                                baseCurrency,
+                                { signed: isIncome }
+                              )}
                         </p>
                       </button>
                     );
@@ -391,13 +436,20 @@ export default function TransactionsPage() {
                           {info.income > 0 && (
                             <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
                           )}
+                          {info.savings > 0 && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-teal-500" />
+                          )}
                           {info.expense > 0 && (
                             <span className="h-1.5 w-1.5 rounded-full bg-[#EF4444]" />
                           )}
                         </div>
                         <span className="text-[10px] font-medium text-[var(--muted)] truncate max-w-full tabular-nums">
                           {formatCurrency(
-                            info.expense > 0 ? info.expense : info.income,
+                            info.expense > 0
+                              ? info.expense
+                              : info.savings > 0
+                                ? info.savings
+                                : info.income,
                             baseCurrency,
                             { compact: true }
                           )}
@@ -415,7 +467,12 @@ export default function TransactionsPage() {
           <Card className="lg:col-span-5">
             {selectedDay ? (
               (() => {
-                const info = dayStats.get(selectedDay) ?? { income: 0, expense: 0, txs: [] };
+                const info = dayStats.get(selectedDay) ?? {
+                  income: 0,
+                  expense: 0,
+                  savings: 0,
+                  txs: [],
+                };
                 const dayStr = `${monthKey}-${String(selectedDay).padStart(2, "0")}`;
                 return (
                   <div>
@@ -439,10 +496,12 @@ export default function TransactionsPage() {
                           {formatCurrency(info.expense, baseCurrency)}
                         </p>
                       </div>
-                      <div className="rounded-xl bg-[var(--surface-subtle)] p-2.5">
-                        <p className="text-[10px] font-medium text-[var(--muted)]">{t("tx.net")}</p>
-                        <p className="text-xs font-bold text-[var(--text)] tabular-nums mt-0.5">
-                          {formatCurrency(info.income - info.expense, baseCurrency)}
+                      <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 p-2.5">
+                        <p className="text-[10px] font-medium text-teal-700 dark:text-teal-300">
+                          {t("common.savedAmount")}
+                        </p>
+                        <p className="text-xs font-bold text-teal-700 dark:text-teal-300 tabular-nums mt-0.5">
+                          {formatCurrency(info.savings, baseCurrency)}
                         </p>
                       </div>
                     </div>
@@ -455,7 +514,9 @@ export default function TransactionsPage() {
                       ) : (
                         info.txs.map((tx) => {
                           const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
-                          const isIncome = tx.type === "income";
+                          const effType = getEffectiveTransactionType(tx, catMap);
+                          const isIncome = effType === "income";
+                          const isSavings = effType === "savings";
                           return (
                             <button
                               key={tx.id}
@@ -476,14 +537,20 @@ export default function TransactionsPage() {
                               <span
                                 className={cn(
                                   "text-xs font-bold tabular-nums",
-                                  isIncome ? "text-[#10B981]" : "text-[var(--text)]"
+                                  isIncome
+                                    ? "text-[#10B981]"
+                                    : isSavings
+                                      ? "text-teal-600 dark:text-teal-400"
+                                      : "text-[var(--text)]"
                                 )}
                               >
-                                {formatCurrency(
-                                  isIncome ? tx.amountBaseCurrency : -tx.amountBaseCurrency,
-                                  baseCurrency,
-                                  { signed: isIncome }
-                                )}
+                                {isSavings
+                                  ? formatCurrency(tx.amountBaseCurrency, baseCurrency)
+                                  : formatCurrency(
+                                      isIncome ? tx.amountBaseCurrency : -tx.amountBaseCurrency,
+                                      baseCurrency,
+                                      { signed: isIncome }
+                                    )}
                               </span>
                             </button>
                           );
@@ -513,13 +580,24 @@ export default function TransactionsPage() {
         subtitle={detailTx ? formatShortDate(detailTx.date, language) : undefined}
         size="sm"
       >
-        {detailTx && (
+        {detailTx && (() => {
+          const detailEffType = getEffectiveTransactionType(detailTx, catMap);
+          return (
           <div className="space-y-4">
             <div className="text-center rounded-2xl bg-[var(--surface-subtle)] p-5">
               <div className="flex items-center justify-center gap-2">
                 <p className="text-xs font-medium text-[var(--muted)] uppercase">
-                  {detailTx.type === "income" ? t("common.income") : t("common.expense")}
+                  {detailEffType === "income"
+                    ? t("common.income")
+                    : detailEffType === "savings"
+                      ? t("common.savings")
+                      : t("common.expense")}
                 </p>
+                {detailTx.goalEntryId && (
+                  <Badge variant="green" className="text-[10px] py-0.5 px-2">
+                    {t("goals.txBadge")}
+                  </Badge>
+                )}
                 {detailTx.debtPaymentId && (
                   <Badge variant="purple" className="text-[10px] py-0.5 px-2">
                     {t("debt.txBadge")}
@@ -529,7 +607,11 @@ export default function TransactionsPage() {
               <p
                 className={cn(
                   "mt-1 font-display text-3xl font-bold tabular-nums",
-                  detailTx.type === "income" ? "text-[#10B981]" : "text-[var(--text)]"
+                  detailEffType === "income"
+                    ? "text-[#10B981]"
+                    : detailEffType === "savings"
+                      ? "text-teal-600 dark:text-teal-400"
+                      : "text-[var(--text)]"
                 )}
               >
                 {formatCurrency(detailTx.amountOriginal, detailTx.currency, {
@@ -617,7 +699,7 @@ export default function TransactionsPage() {
                 onClick={() => {
                   const tx = detailTx;
                   setDetailTx(null);
-                  openQuickAdd(tx.type, tx);
+                  openQuickAdd(detailEffType, tx);
                 }}
               >
                 <Edit3 className="h-4 w-4" />
@@ -636,7 +718,8 @@ export default function TransactionsPage() {
               </Button>
             </div>
           </div>
-        )}
+          );
+        })()}
       </Modal>
     </div>
   );

@@ -2,11 +2,13 @@ import type {
   Budget,
   BudgetAllocation,
   Category,
+  CategoryKind,
   Language,
   QuickAllocateStrategy,
   RecurringExpense,
   RecurringIncome,
   Transaction,
+  TransactionType,
 } from "@/types/models";
 import { generateId, round2 } from "@/lib/utils";
 import {
@@ -23,6 +25,7 @@ import {
 
 export interface CategorySpentSummary {
   categoryId: string;
+  kind: CategoryKind;
   allocated: number;
   planned: number;
   spent: number;
@@ -30,16 +33,23 @@ export interface CategorySpentSummary {
   percentUsed: number;
   weeklyTarget: number;
   isOverBudget: boolean;
+  isGoalExceeded: boolean;
   exceededBy: number;
 }
 
 export interface ComputedBudgetTotals {
   totalIncome: number;
   totalAllocated: number;
-  totalSpent: number;
-  remainingCash: number; // totalIncome - totalSpent
+  totalExpenseAllocated: number;
+  totalSavingsAllocated: number;
+  totalSpent: number; // True expenses only
+  totalSaved: number; // Logged savings & linked goal deposits
+  totalOutflow: number; // totalSpent + totalSaved
+  remainingCash: number; // totalIncome - totalSpent - totalSaved
   unallocatedAmount: number; // max(0, totalIncome - nonSystemAllocated)
-  budgetUsedPct: number;
+  budgetUsedPct: number; // (totalSpent + totalSaved) / totalIncome * 100
+  spentPct: number; // totalSpent / totalIncome * 100
+  savedPct: number; // totalSaved / totalIncome * 100
   allocatedPct: number;
   unallocatedPct: number;
   spentByCategory: Record<string, number>;
@@ -49,6 +59,30 @@ export interface ComputedBudgetTotals {
 export function isUnallocatedCategory(cat?: Category | null): boolean {
   if (!cat) return false;
   return Boolean(cat.isSystem) || cat.name.trim().toLowerCase() === "unallocated";
+}
+
+export function isSavingsCategory(cat?: Category | null): boolean {
+  if (!cat || isUnallocatedCategory(cat)) return false;
+  if (cat.kind === "savings") return true;
+  if (cat.kind === "expense") return false;
+  const n = cat.name.trim().toLowerCase();
+  return n === "savings" || n === "ahorro";
+}
+
+export function getCategoryKind(cat?: Category | null): CategoryKind {
+  return isSavingsCategory(cat) ? "savings" : "expense";
+}
+
+export function getEffectiveTransactionType(
+  tx: Pick<Transaction, "type" | "categoryId">,
+  catMap: Map<string, Category>
+): TransactionType {
+  if (tx.type === "income") return "income";
+  if (tx.type === "savings") return "savings";
+  if (tx.categoryId && isSavingsCategory(catMap.get(tx.categoryId))) {
+    return "savings";
+  }
+  return "expense";
 }
 
 export function isOtherCategory(cat?: Category | null): boolean {
@@ -108,13 +142,23 @@ export function computeBudgetTotals(
   transactions: Transaction[],
   categories: Category[]
 ): ComputedBudgetTotals {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
   const spentByCategory: Record<string, number> = {};
   let totalIncome = 0;
   let totalSpent = 0;
+  let totalSaved = 0;
 
   for (const tx of transactions) {
-    if (tx.type === "income") {
+    const effectiveType = getEffectiveTransactionType(tx, catMap);
+    if (effectiveType === "income") {
       totalIncome = round2(totalIncome + tx.amountBaseCurrency);
+    } else if (effectiveType === "savings") {
+      totalSaved = round2(totalSaved + tx.amountBaseCurrency);
+      if (tx.categoryId) {
+        spentByCategory[tx.categoryId] = round2(
+          (spentByCategory[tx.categoryId] ?? 0) + tx.amountBaseCurrency
+        );
+      }
     } else {
       totalSpent = round2(totalSpent + tx.amountBaseCurrency);
       if (tx.categoryId) {
@@ -130,22 +174,34 @@ export function computeBudgetTotals(
     totalIncome = budget.totalIncome;
   }
 
-  const catMap = new Map(categories.map((c) => [c.id, c]));
   const weeks = budget ? getWeeksInMonth(budget.year, budget.month) : 4;
 
   let nonSystemAllocated = 0;
+  let totalExpenseAllocated = 0;
+  let totalSavingsAllocated = 0;
   const allocations = budget?.allocations ?? [];
   for (const alloc of allocations) {
     const cat = catMap.get(alloc.categoryId);
     if (!isUnallocatedCategory(cat)) {
-      nonSystemAllocated = round2(nonSystemAllocated + Math.max(0, alloc.currentAmount));
+      const amt = Math.max(0, alloc.currentAmount);
+      nonSystemAllocated = round2(nonSystemAllocated + amt);
+      if (isSavingsCategory(cat)) {
+        totalSavingsAllocated = round2(totalSavingsAllocated + amt);
+      } else {
+        totalExpenseAllocated = round2(totalExpenseAllocated + amt);
+      }
     }
   }
 
+  const totalOutflow = round2(totalSpent + totalSaved);
   const unallocatedAmount = round2(Math.max(0, totalIncome - nonSystemAllocated));
-  const remainingCash = round2(totalIncome - totalSpent);
+  const remainingCash = round2(totalIncome - totalOutflow);
   const budgetUsedPct =
+    totalIncome > 0 ? round2((totalOutflow / totalIncome) * 100) : 0;
+  const spentPct =
     totalIncome > 0 ? round2((totalSpent / totalIncome) * 100) : 0;
+  const savedPct =
+    totalIncome > 0 ? round2((totalSaved / totalIncome) * 100) : 0;
   const allocatedPct =
     totalIncome > 0 ? round2(Math.min(100, (nonSystemAllocated / totalIncome) * 100)) : 0;
   const unallocatedPct =
@@ -158,14 +214,17 @@ export function computeBudgetTotals(
     const cat = catMap.get(alloc.categoryId);
     if (isUnallocatedCategory(cat)) continue;
     seenCats.add(alloc.categoryId);
+    const kind = getCategoryKind(cat);
     const spent = spentByCategory[alloc.categoryId] ?? 0;
     const allocated = round2(alloc.currentAmount);
     const remaining = round2(allocated - spent);
     const percentUsed =
       allocated > 0 ? round2((spent / allocated) * 100) : spent > 0 ? 100 : 0;
-    const isOverBudget = spent > allocated;
+    const isOverBudget = kind === "expense" && spent > allocated;
+    const isGoalExceeded = kind === "savings" && spent > allocated && spent > 0;
     categorySummaries.push({
       categoryId: alloc.categoryId,
+      kind,
       allocated,
       planned: round2(alloc.plannedAmount),
       spent,
@@ -173,25 +232,31 @@ export function computeBudgetTotals(
       percentUsed,
       weeklyTarget: round2(allocated / weeks),
       isOverBudget,
+      isGoalExceeded,
       exceededBy: isOverBudget ? round2(spent - allocated) : 0,
     });
   }
 
-  // Include any category that has spending even if not explicitly allocated
+  // Include any category that has activity even if not explicitly allocated
   for (const [catId, spent] of Object.entries(spentByCategory)) {
     if (seenCats.has(catId)) continue;
     const cat = catMap.get(catId);
     if (isUnallocatedCategory(cat)) continue;
+    const kind = getCategoryKind(cat);
+    const isOverBudget = kind === "expense" && spent > 0;
+    const isGoalExceeded = kind === "savings" && spent > 0;
     categorySummaries.push({
       categoryId: catId,
+      kind,
       allocated: 0,
       planned: 0,
       spent,
       remaining: round2(-spent),
       percentUsed: spent > 0 ? 100 : 0,
       weeklyTarget: 0,
-      isOverBudget: spent > 0,
-      exceededBy: spent,
+      isOverBudget,
+      isGoalExceeded,
+      exceededBy: isOverBudget ? spent : 0,
     });
   }
 
@@ -204,10 +269,16 @@ export function computeBudgetTotals(
   return {
     totalIncome,
     totalAllocated: nonSystemAllocated,
+    totalExpenseAllocated,
+    totalSavingsAllocated,
     totalSpent,
+    totalSaved,
+    totalOutflow,
     remainingCash,
     unallocatedAmount,
     budgetUsedPct,
+    spentPct,
+    savedPct,
     allocatedPct,
     unallocatedPct,
     spentByCategory,
@@ -262,8 +333,8 @@ export function computeDailyPacing(
   const monthProgressPct = round2((currentDay / daysInMonth) * 100);
   const planBase = totals.totalIncome > 0 ? totals.totalIncome : budget?.totalIncome ?? 0;
   const budgetUsedPct =
-    planBase > 0 ? round2((totals.totalSpent / planBase) * 100) : 0;
-  const remainingBudget = round2(planBase - totals.totalSpent);
+    planBase > 0 ? round2((totals.totalOutflow / planBase) * 100) : 0;
+  const remainingBudget = round2(planBase - totals.totalOutflow);
   const safeToSpendToday =
     remainingBudget > 0 ? round2(remainingBudget / remainingDays) : 0;
   const paceDeltaPct = round2(monthProgressPct - budgetUsedPct);
@@ -458,9 +529,12 @@ export function applyQuickAllocate(
     const remaining = round2(Math.max(0, totalIncome - allocatedSum));
     if (remaining <= 0) return baseList;
     const catMap = new Map(categories.map((c) => [c.id, c]));
-    let targetIdx = baseList.findIndex((a) =>
-      (catMap.get(a.categoryId)?.name ?? "").toLowerCase().includes("saving")
-    );
+    let targetIdx = baseList.findIndex((a) => isSavingsCategory(catMap.get(a.categoryId)));
+    if (targetIdx === -1) {
+      targetIdx = baseList.findIndex((a) =>
+        (catMap.get(a.categoryId)?.name ?? "").toLowerCase().includes("saving")
+      );
+    }
     if (targetIdx === -1) targetIdx = baseList.length - 1;
     return baseList.map((a, idx) =>
       idx === targetIdx
@@ -487,8 +561,9 @@ export function applyQuickAllocate(
 
   // 50 / 30 / 20 Starter Split
   const catMap = new Map(categories.map((c) => [c.id, c]));
-  const bucketOf = (name: string): "needs" | "wants" | "savings" => {
-    const n = name.toLowerCase();
+  const bucketOf = (cat?: Category): "needs" | "wants" | "savings" => {
+    if (isSavingsCategory(cat)) return "savings";
+    const n = (cat?.name ?? "").toLowerCase();
     if (n.includes("saving") || n.includes("invest") || n.includes("emergency") || n.includes("debt")) {
       return "savings";
     }
@@ -520,8 +595,7 @@ export function applyQuickAllocate(
   };
 
   for (const a of baseList) {
-    const name = catMap.get(a.categoryId)?.name ?? "";
-    groups[bucketOf(name)].push(a);
+    groups[bucketOf(catMap.get(a.categoryId))].push(a);
   }
 
   const bucketTargets: Record<"needs" | "wants" | "savings", number> = {

@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Assumed Data Model (Budget Buddy V3):
+// Assumed Data Model (Budget Buddy V4):
 // - users/{userId}: id (string, == userId), email (string <= 320), displayName (string <= 120),
 //   baseCurrency ('HNL'|'USD'), language? ('en'|'es'), authProvider ('guest'|'email'|'google'|'apple'|'facebook'),
 //   theme ('light'|'dark'), country? (string <= 100), timezone? (string <= 100),
@@ -8,7 +8,8 @@ rules_version = '2';
 //   debtPlan? (map: extraMonthlyPayment number 0..100000000, cushionTipDismissed? bool, updatedAt ISO string),
 //   createdAt (ISO string, immutable), updatedAt (ISO string).
 // - categories/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..100), icon (1..60),
-//   color (1..30), isSystem?, archived, archivedAt? (ISO string), createdAt (ISO, immutable), updatedAt (ISO).
+//   color (1..30), kind? ('expense'|'savings'), isSystem?, archived, archivedAt? (ISO string),
+//   createdAt (ISO, immutable), updatedAt (ISO).
 // - paymentMethods/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..100), type, currency,
 //   archived, archivedAt? (ISO string), createdAt (ISO, immutable).
 // - budgets/{docId}: docId == id == YYYY-MM-<userId>, userId (immutable), year (int 2000..2200, immutable),
@@ -16,16 +17,17 @@ rules_version = '2';
 //   allocations (list <= 100; adjustmentHistory capped at 50 entries in budgetEngine),
 //   activatedAt? (ISO), archivedAt? (ISO), createdAt (ISO, immutable).
 // - transactions/{docId}: docId == auth.uid + '_' + id, userId (immutable), budgetId (YYYY-MM-<auth.uid>),
-//   type, categoryId?, paymentMethodId?, sourceName?, amountOriginal, currency, exchangeRate, amountBaseCurrency,
-//   description?, notes?, date (YYYY-MM-DD), recurringExpenseId?, recurringIncomeId?, recurringConfirmed?,
-//   debtId?, debtPaymentId?, createdAt (ISO, immutable).
+//   type ('income'|'expense'|'savings'), categoryId?, paymentMethodId?, sourceName?, amountOriginal, currency,
+//   exchangeRate, amountBaseCurrency, description?, notes?, date (YYYY-MM-DD), recurringExpenseId?,
+//   recurringIncomeId?, recurringConfirmed?, debtId?, debtPaymentId?, goalId?, goalEntryId?,
+//   createdAt (ISO, immutable).
 // - recurringExpenses/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..160), expectedAmount,
 //   currency, categoryId (1..120), paymentMethodId?, dueDay? (int 1..31), active, createdAt (ISO, immutable).
 // - recurringIncome/{docId}: docId == auth.uid + '_' + id, userId (immutable), sourceName (1..160),
 //   expectedAmount (net >= 0), grossAmount? (pre-tax >= 0), deductions? (list <= 20), currency, active, createdAt (ISO, immutable).
 // - notifications/{docId}: docId == auth.uid + '_' + id, userId (immutable), key?, title (1..200),
-//   message (1..1000), severity, isRead, actionType?, actionPayload? (validated non-empty map requiring actionType),
-//   expiresAt (ISO), createdAt (ISO, immutable).
+//   message (1..1000), severity, isRead, actionType? ('reallocate'|'budget'|'recurring'|'transactions'|'debt'|'goals'),
+//   actionPayload? (validated non-empty map requiring actionType), expiresAt (ISO), createdAt (ISO, immutable).
 // - achievements/{docId}: docId == auth.uid + '_' + id, userId (immutable), achievementId (immutable, 1..80),
 //   month? (immutable), earnedAt (ISO, immutable).
 // - monthlyExchangeRates/{docId}: docId == auth.uid + '_' + id (where id == YYYY-MM matching year/month),
@@ -41,24 +43,36 @@ rules_version = '2';
 //   amountBaseCurrency (0..1000000000), amountAppliedToDebt (0..1000000000),
 //   balanceBefore (0..1000000000), balanceAfter (0..1000000000, <= balanceBefore + 0.01),
 //   date (YYYY-MM-DD), linkedTransactionId? (<= 120), notes? (<= 1000), createdAt (ISO, immutable).
+// - savingsGoals/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..120),
+//   template? ('emergency_fund'|'vacation'|'car_moto'|'home_repairs'|'education'|'health'|'celebrations'|'retirement'|'custom'),
+//   icon (1..60), color (1..30), currency ('HNL'|'USD'), targetAmount (> 0..1000000000),
+//   currentBalance (0..1000000000), targetDate? (YYYY-MM-DD), contributionAmount? (0..100000000),
+//   frequency? ('weekly'|'biweekly'|'monthly'), annualInterestRate (0..100), categoryId? (<= 120),
+//   status ('active'|'completed'|'archived'), notes? (<= 1000), completedAt? (ISO, only when completed),
+//   archivedAt? (ISO, only when archived), createdAt (ISO, immutable), updatedAt (ISO).
+// - savingsGoalEntries/{docId}: docId == auth.uid + '_' + id, userId (immutable), goalId (immutable, 1..120),
+//   type ('deposit'|'withdrawal', immutable), amountOriginal (> 0..1000000000), currency ('HNL'|'USD'),
+//   exchangeRate (> 0..1000), amountBaseCurrency (0..1000000000), amountAppliedToGoal (0..1000000000),
+//   balanceBefore (0..1000000000), balanceAfter (0..1000000000, direction-checked against type),
+//   date (YYYY-MM-DD), linkedTransactionId? (<= 120), notes? (<= 1000), createdAt (ISO, immutable).
 //
 // Access Matrix (single-owner personal finance workspace):
 // - users/{userId} -> get, delete: owner only; list: denied; create/update: owner only + isValidUser.
-// - All 11 root financial collections -> get, list, delete: owner only (userId == request.auth.uid);
+// - All 13 root financial collections -> get, list, delete: owner only (userId == request.auth.uid);
 //   create: owner only + UID-bound docId + isValidX; update: owner only + isValidX + immutable id/userId/createdAt.
 // - Default deny on all other paths.
 //
 // Intentional mutability / architectural notes:
-// - All 10 non-budget root collections bind docId == request.auth.uid + '_' + data.id on create, and
+// - All 12 non-budget root collections bind docId == request.auth.uid + '_' + data.id on create, and
 //   budgets bind docId == data.id == YYYY-MM-<auth.uid>, eliminating cross-user root doc-ID squatting.
 // - transactions.budgetId is verified against YYYY-MM-<auth.uid> with zero lookups, and stays mutable on update
-//   so users can move a transaction's date across months. transactions.debtId/debtPaymentId and
-//   debtPayments.linkedTransactionId stay mutable because deleting a debt unlinks its historical transactions
-//   and deleting a transaction unlinks its corresponding debt payment record.
+//   so users can move a transaction's date across months. transactions.debtId/debtPaymentId/goalId/goalEntryId,
+//   debtPayments.linkedTransactionId, and savingsGoalEntries.linkedTransactionId stay mutable because deleting a
+//   debt or goal unlinks its historical transactions and deleting a transaction unlinks its corresponding record.
 // - Cross-doc exists()/get() lookups are omitted because firebaseRepository.save() commits full workspace
 //   snapshots in chunked writeBatches (up to 400 ops), which would exceed Firestore's 20-lookup-per-batch limit.
-// - Variable-length list elements in users.financialGoals (<= 30) and budgets.allocations (<= 100) cannot be
-//   iterated in Firestore Rules CEL; adjustmentHistory is capped at 50 entries in budgetEngine.ts.
+// - Variable-length list elements in users.financialGoals (<= 30), budgets.allocations (<= 100), and
+//   recurringIncome.deductions (<= 20) cannot be iterated in Firestore Rules CEL; adjustmentHistory is capped at 50 entries in budgetEngine.ts.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -178,12 +192,13 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['id', 'userId', 'name', 'icon', 'color', 'archived', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'name', 'icon', 'color', 'isSystem', 'archived', 'archivedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'name', 'icon', 'color', 'kind', 'isSystem', 'archived', 'archivedAt', 'createdAt', 'updatedAt'])
         && isNonEmptyString(data.id, 120)
         && isNonEmptyString(data.userId, 128)
         && isNonEmptyString(data.name, 100)
         && isNonEmptyString(data.icon, 60)
         && isNonEmptyString(data.color, 30)
+        && (!('kind' in data) || data.kind in ['expense', 'savings'])
         && isOptionalBool(data, 'isSystem')
         && data.archived is bool
         && isOptionalIsoTimestamp(data, 'archivedAt')
@@ -238,12 +253,12 @@ service cloud.firestore {
           'id', 'userId', 'budgetId', 'type', 'categoryId', 'paymentMethodId', 'sourceName',
           'amountOriginal', 'currency', 'exchangeRate', 'amountBaseCurrency', 'description',
           'notes', 'date', 'recurringExpenseId', 'recurringIncomeId', 'recurringConfirmed',
-          'debtId', 'debtPaymentId', 'createdAt'
+          'debtId', 'debtPaymentId', 'goalId', 'goalEntryId', 'createdAt'
         ])
         && isNonEmptyString(data.id, 120)
         && isNonEmptyString(data.userId, 128)
         && isBudgetDocIdForCaller(data.budgetId)
-        && data.type in ['income', 'expense']
+        && data.type in ['income', 'expense', 'savings']
         && isOptionalString(data, 'categoryId', 120)
         && isOptionalString(data, 'paymentMethodId', 120)
         && isOptionalString(data, 'sourceName', 200)
@@ -259,6 +274,8 @@ service cloud.firestore {
         && isOptionalBool(data, 'recurringConfirmed')
         && isOptionalString(data, 'debtId', 120)
         && isOptionalString(data, 'debtPaymentId', 120)
+        && isOptionalString(data, 'goalId', 120)
+        && isOptionalString(data, 'goalEntryId', 120)
         && isValidIsoTimestamp(data.createdAt);
     }
 
@@ -301,7 +318,7 @@ service cloud.firestore {
         && isNonEmptyString(data.message, 1000)
         && data.severity in ['info', 'reminder', 'warning', 'critical']
         && data.isRead is bool
-        && (!('actionType' in data) || data.actionType in ['reallocate', 'budget', 'recurring', 'transactions', 'debt'])
+        && (!('actionType' in data) || data.actionType in ['reallocate', 'budget', 'recurring', 'transactions', 'debt', 'goals'])
         && (!('actionPayload' in data) || ('actionType' in data && isValidActionPayload(data.actionPayload)))
         && isValidIsoTimestamp(data.expiresAt)
         && isValidIsoTimestamp(data.createdAt);
@@ -383,6 +400,73 @@ service cloud.firestore {
         && isNonNegNumber(data.balanceBefore, 1000000000)
         && isNonNegNumber(data.balanceAfter, 1000000000)
         && data.balanceAfter <= data.balanceBefore + 0.01
+        && isValidDateString(data.date)
+        && isOptionalString(data, 'linkedTransactionId', 120)
+        && isOptionalString(data, 'notes', 1000)
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidSavingsGoal(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'name', 'icon', 'color', 'currency', 'targetAmount',
+          'currentBalance', 'annualInterestRate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'name', 'template', 'icon', 'color', 'currency', 'targetAmount',
+          'currentBalance', 'targetDate', 'contributionAmount', 'frequency', 'annualInterestRate',
+          'categoryId', 'status', 'notes', 'completedAt', 'archivedAt', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.name, 120)
+        && (!('template' in data) || data.template in [
+          'emergency_fund', 'vacation', 'car_moto', 'home_repairs', 'education',
+          'health', 'celebrations', 'retirement', 'custom'
+        ])
+        && isNonEmptyString(data.icon, 60)
+        && isNonEmptyString(data.color, 30)
+        && isCurrency(data.currency)
+        && data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 1000000000
+        && isNonNegNumber(data.currentBalance, 1000000000)
+        && (!('targetDate' in data) || isValidDateString(data.targetDate))
+        && (!('contributionAmount' in data) || isNonNegNumber(data.contributionAmount, 100000000))
+        && (!('frequency' in data) || data.frequency in ['weekly', 'biweekly', 'monthly'])
+        && isNonNegNumber(data.annualInterestRate, 100)
+        && isOptionalString(data, 'categoryId', 120)
+        && data.status in ['active', 'completed', 'archived']
+        && (!('completedAt' in data) || data.status == 'completed')
+        && (!('archivedAt' in data) || data.status == 'archived')
+        && isOptionalString(data, 'notes', 1000)
+        && isOptionalIsoTimestamp(data, 'completedAt')
+        && isOptionalIsoTimestamp(data, 'archivedAt')
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidSavingsGoalEntry(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'goalId', 'type', 'amountOriginal', 'currency', 'exchangeRate',
+          'amountBaseCurrency', 'amountAppliedToGoal', 'balanceBefore', 'balanceAfter',
+          'date', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'goalId', 'type', 'amountOriginal', 'currency', 'exchangeRate',
+          'amountBaseCurrency', 'amountAppliedToGoal', 'balanceBefore', 'balanceAfter',
+          'date', 'linkedTransactionId', 'notes', 'createdAt'
+        ])
+        && isNonEmptyString(data.id, 120)
+        && isNonEmptyString(data.userId, 128)
+        && isNonEmptyString(data.goalId, 120)
+        && data.type in ['deposit', 'withdrawal']
+        && data.amountOriginal is number && data.amountOriginal > 0 && data.amountOriginal <= 1000000000
+        && isCurrency(data.currency)
+        && data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 1000
+        && isNonNegNumber(data.amountBaseCurrency, 1000000000)
+        && isNonNegNumber(data.amountAppliedToGoal, 1000000000)
+        && isNonNegNumber(data.balanceBefore, 1000000000)
+        && isNonNegNumber(data.balanceAfter, 1000000000)
+        && ((data.type == 'deposit' && data.balanceAfter >= data.balanceBefore - 0.01)
+          || (data.type == 'withdrawal' && data.balanceAfter <= data.balanceBefore + 0.01))
         && isValidDateString(data.date)
         && isOptionalString(data, 'linkedTransactionId', 120)
         && isOptionalString(data, 'notes', 1000)
@@ -495,6 +579,24 @@ service cloud.firestore {
         && isValidDebtPayment(request.resource.data);
       allow update: if isDocOwner() && isIncomingOwner() && isValidDebtPayment(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'userId', 'debtId', 'createdAt']);
+    }
+
+    match /savingsGoals/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidSavingsGoal(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidSavingsGoal(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+    }
+
+    match /savingsGoalEntries/{docId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isIncomingOwner()
+        && docId == request.auth.uid + '_' + request.resource.data.id
+        && isValidSavingsGoalEntry(request.resource.data);
+      allow update: if isDocOwner() && isIncomingOwner() && isValidSavingsGoalEntry(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'goalId', 'type', 'createdAt']);
     }
 
     // Default deny everything else

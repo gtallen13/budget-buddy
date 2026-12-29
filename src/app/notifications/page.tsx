@@ -136,7 +136,9 @@ export default function NotificationsPage() {
                   ? "/transactions"
                   : item.actionType === "debt"
                     ? "/debt"
-                    : "/budget";
+                    : item.actionType === "goals"
+                      ? "/goals"
+                      : "/budget";
 
             return (
               <Card
