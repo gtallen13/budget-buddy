@@ -214,6 +214,7 @@ interface BudgetStoreState {
     customAllocations?: BudgetAllocation[];
     activateImmediately: boolean;
     plannedOnly?: boolean;
+    overwriteExisting?: boolean;
   }) => Promise<Budget | null>;
   activateBudget: (budgetId: string) => Promise<void>;
   archiveBudget: (budgetId: string) => Promise<void>;
@@ -1591,11 +1592,12 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       customAllocations,
       activateImmediately,
       plannedOnly = true,
+      overwriteExisting = false,
     }) => {
       const ws = get().workspace;
       if (!ws) return null;
       const existing = ws.budgets.find((b) => b.year === year && b.month === month);
-      if (existing) {
+      if (existing && !overwriteExisting) {
         set({ activeYear: year, activeMonth: month });
         return existing;
       }
@@ -1628,21 +1630,40 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         lang: get().language,
       });
 
-      const updatedBudgets = activateImmediately
-        ? ws.budgets.map((b) =>
+      const now = new Date().toISOString();
+      const finalBudget: Budget = existing
+        ? {
+            ...budget,
+            id: existing.id,
+            userId: existing.userId,
+            year: existing.year,
+            month: existing.month,
+            createdAt: existing.createdAt,
+            status: activateImmediately ? "active" : "draft",
+            activatedAt: activateImmediately ? existing.activatedAt ?? now : undefined,
+            archivedAt: undefined,
+          }
+        : budget;
+
+      const baseOtherBudgets = existing
+        ? ws.budgets.filter((b) => b.id !== existing.id)
+        : ws.budgets;
+
+      const updatedOtherBudgets = activateImmediately
+        ? baseOtherBudgets.map((b) =>
             b.status === "active"
-              ? { ...b, status: "archived" as const, archivedAt: new Date().toISOString() }
+              ? { ...b, status: "archived" as const, archivedAt: now }
               : b
           )
-        : ws.budgets;
+        : baseOtherBudgets;
 
       set({ activeYear: year, activeMonth: month });
       await persist({
         ...ws,
-        budgets: [budget, ...updatedBudgets],
+        budgets: [finalBudget, ...updatedOtherBudgets],
         transactions: [...generatedTransactions, ...ws.transactions],
       });
-      return budget;
+      return finalBudget;
     },
 
     activateBudget: async (budgetId) => {

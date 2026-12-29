@@ -393,6 +393,16 @@ const en = {
   "bud.wizStep5Note":
     "This creates your planned budget only (0 spent). Any unallocated income stays in Unallocated, and you can log real paychecks, bills, and debt payments as they happen.",
   "bud.wizSaveDraft": "Save Draft",
+  "bud.wizExistingBanner":
+    "A budget for {month} already exists ({status}). Completing this wizard will overwrite its planned amounts (your logged transactions stay safe).",
+  "bud.wizOverwriteTitle": "Overwrite existing budget?",
+  "bud.wizOverwriteBody":
+    "Hey, you're about to overwrite {month}'s budget, which is already in play ({status}). Are you sure you want to replace it?",
+  "bud.wizOverwriteKeepTxHint":
+    "Only the planned monthly budget and category allocations will be replaced — any transactions you already logged for this month stay intact.",
+  "bud.wizOverwriteConfirmBtn": "Yes, Overwrite Budget",
+  "bud.wizCreatedToast": "Your planned budget for {month} was created!",
+  "bud.wizOverwrittenToast": "Your planned budget for {month} was updated!",
 
   // Reports page
   "rep.subtitle": "Insights for {month} in {currency}",
@@ -1445,6 +1455,16 @@ const es: Record<TranslationKey, string> = {
   "bud.wizStep5Note":
     "Esto crea solo tu presupuesto planeado (0 gastado). Cualquier ingreso libre queda en Sin asignar, y registrarás tus ingresos, recibos y pagos de deuda reales cuando ocurran.",
   "bud.wizSaveDraft": "Guardar borrador",
+  "bud.wizExistingBanner":
+    "Ya existe un presupuesto para {month} ({status}). Al completar este asistente se sobrescribirán sus montos planeados (tus movimientos registrados se mantienen intactos).",
+  "bud.wizOverwriteTitle": "¿Sobrescribir presupuesto existente?",
+  "bud.wizOverwriteBody":
+    "Estás a punto de sobrescribir el presupuesto de {month}, que ya está en curso ({status}). ¿Estás seguro de que quieres reemplazarlo?",
+  "bud.wizOverwriteKeepTxHint":
+    "Solo se reemplazará el presupuesto planeado y las asignaciones por categoría — cualquier movimiento que ya hayas registrado en este mes se mantiene intacto.",
+  "bud.wizOverwriteConfirmBtn": "Sí, sobrescribir presupuesto",
+  "bud.wizCreatedToast": "¡Tu presupuesto planeado para {month} fue creado!",
+  "bud.wizOverwrittenToast": "¡Tu presupuesto planeado para {month} fue actualizado!",
 
   // Reports page
   "rep.subtitle": "Análisis de {month} en {currency}",

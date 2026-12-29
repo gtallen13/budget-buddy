@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -14,6 +14,7 @@ import {
   Snowflake,
   Sparkles,
   Wand2,
+  X,
 } from "lucide-react";
 import type { BudgetAllocation, QuickAllocateStrategy } from "@/types/models";
 import { useBudgetStore } from "@/store/useBudgetStore";
@@ -81,7 +82,8 @@ export default function BudgetPage() {
   const [subView, setSubView] = useState<SubView>("wheel");
   const [draftAllocs, setDraftAllocs] = useState<BudgetAllocation[]>([]);
   const [historyModalCatId, setHistoryModalCatId] = useState<string | null>(null);
-  const [savedToast, setSavedToast] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [openCalcCatId, setOpenCalcCatId] = useState<string | null>(null);
   const [calcExprMap, setCalcExprMap] = useState<Record<string, string>>({});
   const [wizOpenCalcCatId, setWizOpenCalcCatId] = useState<string | null>(null);
@@ -97,6 +99,24 @@ export default function BudgetPage() {
   const [wizSnowballDebtIds, setWizSnowballDebtIds] = useState<string[]>([]);
   const [wizEditedCatIds, setWizEditedCatIds] = useState<string[]>([]);
   const [wizAllocs, setWizAllocs] = useState<BudgetAllocation[]>([]);
+  const [wizConfirmOverwrite, setWizConfirmOverwrite] = useState<{
+    activateImmediately: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showSavedToast = (message: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToastMessage(message);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  };
 
   const activeBudget =
     workspace?.budgets.find((b) => b.year === activeYear && b.month === activeMonth) ?? null;
@@ -190,9 +210,8 @@ export default function BudgetPage() {
   const handleSaveAllocations = async () => {
     if (!activeBudget) return;
     await saveBudgetAllocationsBatch(activeBudget.id, draftAllocs, "Edited budget allocations");
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2200);
     setSubView("wheel");
+    showSavedToast(t("bud.savedToast"));
   };
 
   const sortedBudgets = [...workspace.budgets].sort((a, b) =>
@@ -201,6 +220,8 @@ export default function BudgetPage() {
     )
   );
   const wizPrevBudget = sortedBudgets[0] ?? null;
+  const wizExistingBudget =
+    workspace.budgets.find((b) => b.year === wizYear && b.month === wizMonth) ?? null;
 
   const computeWizSnowballForMonth = (year: number, month: number) => {
     const rate = getExchangeRateForMonth(workspace.monthlyExchangeRates, year, month);
@@ -359,8 +380,31 @@ export default function BudgetPage() {
     setWizAllocs(initialSeed.allocations);
     setWizOpenCalcCatId(null);
     setWizCalcExprMap({});
+    setWizConfirmOverwrite(null);
     setWizardStep(1);
     setWizardOpen(true);
+  };
+
+  const commitWizardBudget = async (activateImmediately: boolean, overwriteExisting: boolean) => {
+    await createMonthBudget({
+      year: wizYear,
+      month: wizMonth,
+      importPrevious: wizImportPrev,
+      selectedIncomeIds: wizIncomeIds,
+      selectedExpenseIds: wizExpenseIds,
+      customAllocations: wizAllocs,
+      activateImmediately,
+      plannedOnly: true,
+      overwriteExisting,
+    });
+    const label = formatMonthLabel(wizYear, wizMonth, language);
+    setWizConfirmOverwrite(null);
+    setWizardOpen(false);
+    showSavedToast(
+      overwriteExisting
+        ? t("bud.wizOverwrittenToast", { month: label })
+        : t("bud.wizCreatedToast", { month: label })
+    );
   };
 
   const wizExpectedIncome = round2(
@@ -467,10 +511,24 @@ export default function BudgetPage() {
       </div>
       </div>
 
-      {savedToast && (
-        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300 flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4" />
-          {t("bud.savedToast")}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md rounded-2xl bg-emerald-600 text-white shadow-xl ring-1 ring-emerald-400/40 px-4 py-3.5 text-sm font-semibold flex items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-3 duration-200"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-100" />
+            <span className="break-words">{toastMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            aria-label={t("common.close")}
+            className="shrink-0 rounded-full p-1 text-emerald-100 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -1108,6 +1166,17 @@ export default function BudgetPage() {
                   />
                 </div>
               </div>
+              {wizExistingBudget && (
+                <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 dark:border-amber-500/35 bg-amber-50/80 dark:bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                  <p className="leading-relaxed">
+                    {t("bud.wizExistingBanner", {
+                      month: formatMonthLabel(wizYear, wizMonth, language),
+                      status: translateBudgetStatus(wizExistingBudget.status, language),
+                    })}
+                  </p>
+                </div>
+              )}
               <label className="flex items-center gap-3 rounded-2xl border border-[var(--border)] p-4 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1655,17 +1724,11 @@ export default function BudgetPage() {
                 <Button
                   variant="outline"
                   onClick={async () => {
-                    await createMonthBudget({
-                      year: wizYear,
-                      month: wizMonth,
-                      importPrevious: wizImportPrev,
-                      selectedIncomeIds: wizIncomeIds,
-                      selectedExpenseIds: wizExpenseIds,
-                      customAllocations: wizAllocs,
-                      activateImmediately: false,
-                      plannedOnly: true,
-                    });
-                    setWizardOpen(false);
+                    if (wizExistingBudget) {
+                      setWizConfirmOverwrite({ activateImmediately: false });
+                      return;
+                    }
+                    await commitWizardBudget(false, false);
                   }}
                 >
                   {t("bud.wizSaveDraft")}
@@ -1673,23 +1736,62 @@ export default function BudgetPage() {
                 <Button
                   variant="success"
                   onClick={async () => {
-                    await createMonthBudget({
-                      year: wizYear,
-                      month: wizMonth,
-                      importPrevious: wizImportPrev,
-                      selectedIncomeIds: wizIncomeIds,
-                      selectedExpenseIds: wizExpenseIds,
-                      customAllocations: wizAllocs,
-                      activateImmediately: true,
-                      plannedOnly: true,
-                    });
-                    setWizardOpen(false);
+                    if (wizExistingBudget) {
+                      setWizConfirmOverwrite({ activateImmediately: true });
+                      return;
+                    }
+                    await commitWizardBudget(true, false);
                   }}
                 >
                   {t("bud.activate")}
                 </Button>
               </div>
             )}
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(wizConfirmOverwrite)}
+        onClose={() => setWizConfirmOverwrite(null)}
+        title={t("bud.wizOverwriteTitle")}
+        subtitle={formatMonthLabel(wizYear, wizMonth, language)}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-300/80 dark:border-amber-500/35 bg-amber-50/80 dark:bg-amber-500/10 p-4">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+            <div className="space-y-1.5 text-sm">
+              <p className="font-semibold text-[var(--text)] leading-snug">
+                {t("bud.wizOverwriteBody", {
+                  month: formatMonthLabel(wizYear, wizMonth, language),
+                  status: wizExistingBudget
+                    ? translateBudgetStatus(wizExistingBudget.status, language)
+                    : "",
+                })}
+              </p>
+              <p className="text-xs text-[var(--muted)] leading-relaxed">
+                {t("bud.wizOverwriteKeepTxHint")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+            <Button
+              variant="secondary"
+              onClick={() => setWizConfirmOverwrite(null)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                if (!wizConfirmOverwrite) return;
+                await commitWizardBudget(wizConfirmOverwrite.activateImmediately, true);
+              }}
+            >
+              {t("bud.wizOverwriteConfirmBtn")}
+            </Button>
           </div>
         </div>
       </Modal>
