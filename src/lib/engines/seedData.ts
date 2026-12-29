@@ -2,6 +2,8 @@ import type {
   Budget,
   Category,
   Currency,
+  IncomeDeduction,
+  Language,
   MonthlyExchangeRate,
   PaymentMethod,
   RecurringExpense,
@@ -21,6 +23,11 @@ import {
   getExchangeRateForMonth,
   getMonthKey,
 } from "./currency";
+import {
+  computeIncomeBreakdown,
+  formatDeductionsNote,
+  sanitizeDeductions,
+} from "./incomeDeductions";
 import { syncNotifications } from "./notificationsEngine";
 
 export const COMMON_RECURRING_INCOME_PRESETS = [
@@ -44,7 +51,9 @@ export const COMMON_RECURRING_PRESETS = [
 
 export interface InitialSetupIncomeInput {
   sourceName: string;
-  expectedAmount: number;
+  expectedAmount: number; // Net amount when deductions provided, otherwise gross == net
+  grossAmount?: number;
+  deductions?: IncomeDeduction[];
   currency: Currency;
 }
 
@@ -633,6 +642,7 @@ export function applyInitialSetupToWorkspace(params: {
   applyToCurrentMonth: boolean;
   year: number;
   month: number;
+  lang?: Language;
 }): WorkspaceSnapshot {
   const {
     ws,
@@ -643,6 +653,7 @@ export function applyInitialSetupToWorkspace(params: {
     applyToCurrentMonth,
     year,
     month,
+    lang = "en",
   } = params;
 
   const now = new Date().toISOString();
@@ -670,17 +681,36 @@ export function applyInitialSetupToWorkspace(params: {
     paymentMethods.find((p) => !p.archived && p.type === "debit")?.id ??
     paymentMethods.find((p) => !p.archived)?.id;
 
-  const newRecurringIncome: RecurringIncome[] = recurringIncomeItems
-    .filter((item) => item.sourceName.trim().length > 0 && Number.isFinite(item.expectedAmount) && item.expectedAmount > 0)
-    .map((item) => ({
-      id: generateId("rec_inc"),
-      userId,
-      sourceName: item.sourceName.trim(),
-      expectedAmount: round2(item.expectedAmount),
-      currency: item.currency,
-      active: true,
-      createdAt: now,
-    }));
+  const preparedIncome = recurringIncomeItems
+    .filter((item) => {
+      const gross = item.grossAmount ?? item.expectedAmount;
+      return item.sourceName.trim().length > 0 && Number.isFinite(gross) && gross > 0;
+    })
+    .map((item) => {
+      const cleanDeductions = sanitizeDeductions(item.deductions);
+      const rawGross = item.grossAmount ?? item.expectedAmount;
+      const breakdown = computeIncomeBreakdown(rawGross, cleanDeductions);
+      const hasDeductions = cleanDeductions.length > 0;
+      const record: RecurringIncome = {
+        id: generateId("rec_inc"),
+        userId,
+        sourceName: item.sourceName.trim(),
+        expectedAmount: breakdown.netAmount,
+        ...(hasDeductions
+          ? { grossAmount: round2(rawGross), deductions: cleanDeductions }
+          : {}),
+        currency: item.currency,
+        active: true,
+        createdAt: now,
+      };
+      return {
+        record,
+        breakdown,
+        notes: formatDeductionsNote(breakdown, item.currency, lang),
+      };
+    });
+
+  const newRecurringIncome: RecurringIncome[] = preparedIncome.map((p) => p.record);
 
   const newRecurringExpenses: RecurringExpense[] = recurringExpenseItems
     .filter((item) => item.name.trim().length > 0 && Number.isFinite(item.expectedAmount) && item.expectedAmount > 0)
@@ -734,7 +764,8 @@ export function applyInitialSetupToWorkspace(params: {
     let generatedIncomeBase = 0;
     const expenseByCategoryBase = new Map<string, number>();
 
-    for (const ri of newRecurringIncome) {
+    for (const entry of preparedIncome) {
+      const ri = entry.record;
       const baseAmt = convertCurrency(ri.expectedAmount, ri.currency, baseCurrency, rate);
       generatedIncomeBase = round2(generatedIncomeBase + baseAmt);
       generatedTxs.push({
@@ -748,6 +779,7 @@ export function applyInitialSetupToWorkspace(params: {
         currency: ri.currency,
         exchangeRate: rate,
         amountBaseCurrency: baseAmt,
+        notes: entry.notes,
         date: `${monthKey}-01`,
         recurringIncomeId: ri.id,
         recurringConfirmed: true,

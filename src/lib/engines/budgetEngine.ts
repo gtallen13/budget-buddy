@@ -16,6 +16,10 @@ import {
   getMonthKey,
   getWeeksInMonth,
 } from "./currency";
+import {
+  formatDeductionsNote,
+  getRecurringIncomeBreakdown,
+} from "./incomeDeductions";
 
 export interface CategorySpentSummary {
   categoryId: string;
@@ -625,6 +629,7 @@ export function buildDraftBudgetFromPrevious(params: {
   selectedExpenseIds?: string[];
   customAllocations?: BudgetAllocation[];
   activateImmediately?: boolean;
+  lang?: Language;
 }): {
   budget: Budget;
   generatedTransactions: Transaction[];
@@ -644,6 +649,7 @@ export function buildDraftBudgetFromPrevious(params: {
     selectedExpenseIds,
     customAllocations,
     activateImmediately = false,
+    lang = "en",
   } = params;
 
   const now = new Date().toISOString();
@@ -658,7 +664,10 @@ export function buildDraftBudgetFromPrevious(params: {
   );
   let totalIncome = 0;
   for (const ri of chosenIncome) {
-    const baseAmt = convertCurrency(ri.expectedAmount, ri.currency, baseCurrency, usdToHnl);
+    const breakdown = getRecurringIncomeBreakdown(ri);
+    const netOriginal = breakdown.netAmount;
+    const baseAmt = convertCurrency(netOriginal, ri.currency, baseCurrency, usdToHnl);
+    const notes = formatDeductionsNote(breakdown, ri.currency, lang);
     totalIncome = round2(totalIncome + baseAmt);
     generatedTransactions.push({
       id: generateId("tx"),
@@ -667,10 +676,11 @@ export function buildDraftBudgetFromPrevious(params: {
       type: "income",
       sourceName: ri.sourceName,
       description: ri.sourceName,
-      amountOriginal: ri.expectedAmount,
+      amountOriginal: netOriginal,
       currency: ri.currency,
       exchangeRate: usdToHnl,
       amountBaseCurrency: baseAmt,
+      notes,
       date: `${monthKey}-01`,
       recurringIncomeId: ri.id,
       recurringConfirmed: true,

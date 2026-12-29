@@ -179,6 +179,24 @@ const en = {
     "Saved once per month. Past transactions keep their historical rate.",
   "fx.rateLabel": "1 USD equals (HNL)",
   "fx.saveRate": "Save Rate",
+  "fx.bchTitle": "Banco Central de Honduras (BCH)",
+  "fx.bchSellLabel": "Venta (Default)",
+  "fx.bchBuyLabel": "Compra (TCR)",
+  "fx.bchUseSell": "Use Venta",
+  "fx.bchUseBuy": "Use Compra",
+  "fx.bchSourceAttribution": "Source: Banco Central de Honduras",
+  "fx.bchDateLabel": "Rate date: {date}",
+  "fx.bchRefresh": "Refresh",
+  "fx.bchLoading": "Fetching latest official rate…",
+  "fx.bchFallbackNote":
+    "BCH feed was temporarily unavailable. Showing fallback rate from {source}.",
+  "fx.bchLatestNote":
+    "Latest available official rate shown (no published rate yet for this exact month).",
+  "fx.sourceBch": "BCH Official",
+  "fx.sourceManual": "Manual",
+  "fx.sourceAuto": "Auto API",
+  "fx.sourceSnapshot": "Snapshot",
+  "fx.currentSourceLabel": "Active source",
 
   // Transaction Form Modal
   "txm.addTitle": "Add Transaction",
@@ -730,6 +748,20 @@ const en = {
   "auth.working": "Please wait…",
   "auth.notConfigured":
     "Cloud sign-in (Google & Email) is not active in this build yet. Add your NEXT_PUBLIC_FIREBASE_* keys in Vercel and redeploy, or continue as Guest.",
+  "auth.cloudLoadFailed":
+    "We couldn't reach your cloud data right now. Your account was not reset — please check your connection and try again.",
+  "prof.syncErrorBanner":
+    "Changes are saved on this device, but cloud sync didn't finish.",
+  "prof.retrySync": "Retry Sync",
+  "prof.retryingSync": "Syncing…",
+  "prof.signOutSyncFailed":
+    "Some recent changes haven't finished syncing to the cloud yet.",
+  "prof.signOutSyncTitle": "Unsynced changes detected",
+  "prof.signOutRetryAndExit": "Retry Sync & Sign Out",
+  "prof.signOutAnyway": "Sign Out Anyway",
+  "prof.guestSignOutTitle": "Sign out of Guest mode?",
+  "prof.guestSignOutDesc":
+    "Guest data is stored temporarily on this device and will be cleared when you sign out. Save your data with Google or Email first to keep everything safe.",
   "auth.legalNote": "By continuing, you agree to our",
   "auth.privacyPolicy": "Privacy Policy",
   "auth.termsOfService": "Terms of Service",
@@ -763,10 +795,35 @@ const en = {
   "ri.sourcePlaceholder": "Salary, Freelance Retainer…",
   "ri.addSourceBtn": "Add Income Source",
   "ri.expectedTotal": "Expected Monthly Income",
+  "ri.expectedNetTotal": "Expected Net Monthly Income",
+  "ri.grossAmountLabel": "Gross / Pre-Tax Monthly Amount",
+  "ri.grossAmountHint":
+    "Enter your pay before taxes or payroll deductions. If you don't add deductions below, this equals your take-home amount.",
+  "ri.summaryGrossDed": "Pre-tax: {gross} · Deductions: -{deductions}",
+  "ri.deductionCount": "{count} ded.",
+  "ri.deductionSummaryLine": "Gross {gross} − {deductions} ({count} ded.)",
+  "ri.netTag": "Net",
   "ri.summaryActivePaused": "{active} active · {paused} paused · {logged} logged in {month}",
   "ri.logForMonth": "Log for {month}",
   "ri.loggedForMonth": "Logged",
   "btip.logIncomeNow": "Log this income source into the currently selected month",
+
+  // Payroll / Income Deductions
+  "ded.sectionTitle": "Automatic Payroll Deductions (Optional)",
+  "ded.sectionDesc":
+    "Add taxes, insurance, or pension as a percentage (%) of pre-tax pay or a fixed amount.",
+  "ded.namePlaceholder": "e.g. Insurance, IHSS, Income Tax",
+  "ded.modePercent": "Percentage of gross income",
+  "ded.modeFixed": "Fixed amount",
+  "ded.addBtn": "Add deduction",
+  "ded.grossLabel": "Pre-tax (Gross)",
+  "ded.totalDeductionsLabel": "Total deductions",
+  "ded.netLabel": "Net (Take-home to budget)",
+  "ded.exceedsGrossWarning":
+    "Total deductions exceed your pre-tax amount, so net take-home pay is capped at 0.",
+  "ded.toggleAdd": "Add payroll deductions (taxes, insurance…)",
+  "ded.toggleSummary": "Deductions ({count}): -{deductions} → Net {net}",
+  "ded.edit": "Edit",
 
   // Home Income-First Prompt
   "dash.incomePromptBadge": "Step 1",
@@ -782,14 +839,15 @@ const en = {
   "setup.skip": "Skip setup",
   "setup.step1Title": "First, add your recurring income",
   "setup.step1Subtitle":
-    "Zero-based budgeting starts with knowing what comes in each month. Enter the real amounts you expect.",
+    "Zero-based budgeting starts with knowing what comes in each month. Enter pre-tax pay and optional deductions, or your take-home amount.",
   "setup.nameLabel": "Your Name",
   "setup.namePlaceholder": "Alex",
   "setup.baseCurrency": "Base Currency",
   "setup.presetsLabel": "Quick add common income sources",
   "setup.sourceNamePlaceholder": "e.g. Salary, Freelance",
   "setup.addIncomeRow": "Add another income source",
-  "setup.totalMonthlyIncome": "Total monthly recurring income",
+  "setup.totalMonthlyIncome": "Total monthly net income (to budget)",
+  "setup.totalGrossDedLine": "Pre-tax: {gross} · Deductions: -{deductions}",
   "setup.irregularHint":
     "Irregular or variable income? Leave this blank and log income anytime with the + button.",
   "setup.nextExpenses": "Next: Recurring Expenses",
@@ -807,13 +865,22 @@ const en = {
   "setup.overIncomeWarning":
     "Your recurring bills are higher than your recurring income. Double-check amounts or adjust later.",
   "setup.nextReview": "Next: Review Plan",
-  "setup.step3Title": "Review your starting plan",
+  "setup.step3Title": "Your budget setup is ready!",
   "setup.step3Subtitle":
-    "You can update these anytime in Profile → Recurring Income & Recurring Expenses.",
+    "We'll save your recurring income and bills as your reusable monthly template — you can edit them anytime in Profile.",
   "setup.incomeSection": "Recurring Income ({count})",
   "setup.billsSection": "Recurring Expenses ({count})",
   "setup.noneAdded": "None added yet — you can add these anytime.",
   "setup.flexibleLeft": "Left for flexible categories (Food, Savings, Fun, Debt)",
+  "setup.startMonthQuestion": "Would you like to start {month}'s budget with these values?",
+  "setup.startMonthYesTitle": "Yes, start {month}'s budget with these values",
+  "setup.startMonthYesDesc":
+    "Logs your recurring income, schedules your recurring bills to confirm, pre-fills their categories, and activates {month}'s budget right away.",
+  "setup.startMonthNoTitle": "No, just save my setup for later",
+  "setup.startMonthNoDesc":
+    "Saves your recurring income and bills to your profile without changing {month}'s budget yet, so you can configure this month manually whenever you're ready.",
+  "setup.finishStartMonth": "Start {month}'s Budget",
+  "setup.finishSaveOnly": "Save Setup & Open App",
   "setup.applyLabel": "Apply to {month}'s budget now",
   "setup.applyHint":
     "Logs your recurring income, schedules your fixed bills to confirm, and activates this month's budget.",
@@ -1015,6 +1082,24 @@ const es: Record<TranslationKey, string> = {
     "Se guarda una vez al mes. Los movimientos anteriores conservan su tasa histórica.",
   "fx.rateLabel": "1 USD equivale a (HNL)",
   "fx.saveRate": "Guardar tasa",
+  "fx.bchTitle": "Banco Central de Honduras (BCH)",
+  "fx.bchSellLabel": "Venta (Predeterminada)",
+  "fx.bchBuyLabel": "Compra (TCR)",
+  "fx.bchUseSell": "Usar Venta",
+  "fx.bchUseBuy": "Usar Compra",
+  "fx.bchSourceAttribution": "Fuente: Banco Central de Honduras",
+  "fx.bchDateLabel": "Fecha de la tasa: {date}",
+  "fx.bchRefresh": "Actualizar",
+  "fx.bchLoading": "Consultando última tasa oficial…",
+  "fx.bchFallbackNote":
+    "No se pudo conectar con el BCH temporalmente. Mostrando tasa de respaldo de {source}.",
+  "fx.bchLatestNote":
+    "Mostrando la última tasa oficial disponible (aún no hay publicación exacta para este mes).",
+  "fx.sourceBch": "BCH Oficial",
+  "fx.sourceManual": "Manual",
+  "fx.sourceAuto": "API Auto",
+  "fx.sourceSnapshot": "Referencia",
+  "fx.currentSourceLabel": "Fuente activa",
 
   // Transaction Form Modal
   "txm.addTitle": "Agregar movimiento",
@@ -1568,6 +1653,20 @@ const es: Record<TranslationKey, string> = {
   "auth.working": "Un momento…",
   "auth.notConfigured":
     "El inicio de sesión en la nube (Google y correo) aún no está activo en esta compilación. Agrega tus claves NEXT_PUBLIC_FIREBASE_* en Vercel y vuelve a desplegar, o continúa como invitado.",
+  "auth.cloudLoadFailed":
+    "No pudimos acceder a tus datos en la nube en este momento. Tu cuenta no fue reiniciada — revisa tu conexión e inténtalo de nuevo.",
+  "prof.syncErrorBanner":
+    "Los cambios están guardados en este dispositivo, pero la sincronización en la nube no terminó.",
+  "prof.retrySync": "Reintentar sincronización",
+  "prof.retryingSync": "Sincronizando…",
+  "prof.signOutSyncFailed":
+    "Algunos cambios recientes aún no han terminado de sincronizarse con la nube.",
+  "prof.signOutSyncTitle": "Cambios sin sincronizar detectados",
+  "prof.signOutRetryAndExit": "Reintentar y cerrar sesión",
+  "prof.signOutAnyway": "Cerrar sesión de todos modos",
+  "prof.guestSignOutTitle": "¿Cerrar sesión del modo invitado?",
+  "prof.guestSignOutDesc":
+    "Los datos de invitado se guardan temporalmente en este dispositivo y se borrarán al cerrar sesión. Guarda tus datos con Google o correo primero para mantener todo seguro.",
   "auth.legalNote": "Al continuar, aceptas nuestra",
   "auth.privacyPolicy": "Política de Privacidad",
   "auth.termsOfService": "Términos de Servicio",
@@ -1601,10 +1700,35 @@ const es: Record<TranslationKey, string> = {
   "ri.sourcePlaceholder": "Salario, Igualas, Freelance…",
   "ri.addSourceBtn": "Agregar fuente de ingreso",
   "ri.expectedTotal": "Ingresos mensuales esperados",
+  "ri.expectedNetTotal": "Ingreso neto mensual esperado",
+  "ri.grossAmountLabel": "Monto bruto mensual (antes de impuestos)",
+  "ri.grossAmountHint":
+    "Ingresa tu pago antes de impuestos o deducciones de planilla. Si no agregas deducciones abajo, este será tu monto neto.",
+  "ri.summaryGrossDed": "Bruto: {gross} · Deducciones: -{deductions}",
+  "ri.deductionCount": "{count} ded.",
+  "ri.deductionSummaryLine": "Bruto {gross} − {deductions} ({count} ded.)",
+  "ri.netTag": "Neto",
   "ri.summaryActivePaused": "{active} activos · {paused} en pausa · {logged} registrados en {month}",
   "ri.logForMonth": "Registrar en {month}",
   "ri.loggedForMonth": "Registrado",
   "btip.logIncomeNow": "Registrar esta fuente de ingreso en el mes seleccionado",
+
+  // Payroll / Income Deductions
+  "ded.sectionTitle": "Deducciones automáticas de planilla (opcional)",
+  "ded.sectionDesc":
+    "Agrega impuestos, seguros o pensión como porcentaje (%) de tu pago bruto o como un monto fijo.",
+  "ded.namePlaceholder": "ej. Seguro, IHSS, ISR",
+  "ded.modePercent": "Porcentaje del ingreso bruto",
+  "ded.modeFixed": "Monto fijo",
+  "ded.addBtn": "Agregar deducción",
+  "ded.grossLabel": "Bruto (antes de impuestos)",
+  "ded.totalDeductionsLabel": "Total de deducciones",
+  "ded.netLabel": "Neto (disponible para presupuestar)",
+  "ded.exceedsGrossWarning":
+    "Las deducciones superan tu ingreso bruto, por lo que el ingreso neto se ajusta a 0.",
+  "ded.toggleAdd": "Agregar deducciones de planilla (impuestos, seguro…)",
+  "ded.toggleSummary": "Deducciones ({count}): -{deductions} → Neto {net}",
+  "ded.edit": "Editar",
 
   // Home Income-First Prompt
   "dash.incomePromptBadge": "Paso 1",
@@ -1620,14 +1744,15 @@ const es: Record<TranslationKey, string> = {
   "setup.skip": "Omitir",
   "setup.step1Title": "Primero, agrega tus ingresos recurrentes",
   "setup.step1Subtitle":
-    "El presupuesto base cero empieza sabiendo cuánto dinero entra cada mes. Escribe los montos reales que esperas recibir.",
+    "El presupuesto base cero empieza sabiendo cuánto dinero entra cada mes. Ingresa tu pago bruto y deducciones opcionales, o tu monto neto.",
   "setup.nameLabel": "Tu nombre",
   "setup.namePlaceholder": "Alex",
   "setup.baseCurrency": "Moneda principal",
   "setup.presetsLabel": "Agregar rápido fuentes comunes de ingreso",
   "setup.sourceNamePlaceholder": "ej. Salario, Freelance",
   "setup.addIncomeRow": "Agregar otra fuente de ingreso",
-  "setup.totalMonthlyIncome": "Total de ingresos mensuales recurrentes",
+  "setup.totalMonthlyIncome": "Total mensual de ingresos netos (para presupuestar)",
+  "setup.totalGrossDedLine": "Bruto: {gross} · Deducciones: -{deductions}",
   "setup.irregularHint":
     "¿Ingresos variables o irregulares? Déjalo en blanco y regístralos cuando quieras con el botón +.",
   "setup.nextExpenses": "Siguiente: Gastos recurrentes",
@@ -1645,13 +1770,22 @@ const es: Record<TranslationKey, string> = {
   "setup.overIncomeWarning":
     "Tus gastos fijos superan tus ingresos recurrentes. Revisa los montos o ajústalos luego.",
   "setup.nextReview": "Siguiente: Revisar plan",
-  "setup.step3Title": "Revisa tu plan inicial",
+  "setup.step3Title": "¡La configuración de tu presupuesto está lista!",
   "setup.step3Subtitle":
-    "Puedes editar esto cuando quieras en Perfil → Ingresos recurrentes y Gastos recurrentes.",
+    "Guardaremos tus ingresos y gastos fijos como tu plantilla mensual reutilizable — puedes editarlos cuando quieras en Perfil.",
   "setup.incomeSection": "Ingresos recurrentes ({count})",
   "setup.billsSection": "Gastos recurrentes ({count})",
   "setup.noneAdded": "Ninguno agregado aún — puedes añadirlos cuando quieras.",
   "setup.flexibleLeft": "Disponible para categorías flexibles (Comida, Ahorro, Ocio, Deudas)",
+  "setup.startMonthQuestion": "¿Te gustaría iniciar el presupuesto de {month} con estos valores?",
+  "setup.startMonthYesTitle": "Sí, iniciar el presupuesto de {month} con estos valores",
+  "setup.startMonthYesDesc":
+    "Registra tus ingresos recurrentes, programa tus gastos fijos por confirmar, prellena sus categorías y activa el presupuesto de {month} de inmediato.",
+  "setup.startMonthNoTitle": "No, solo guardar mi configuración para después",
+  "setup.startMonthNoDesc":
+    "Guarda tus ingresos y gastos recurrentes en tu perfil sin cambiar aún el presupuesto de {month}, para que puedas configurarlo manualmente cuando estés listo.",
+  "setup.finishStartMonth": "Iniciar presupuesto de {month}",
+  "setup.finishSaveOnly": "Guardar configuración y abrir la app",
   "setup.applyLabel": "Aplicar al presupuesto de {month} ahora",
   "setup.applyHint":
     "Registra tus ingresos recurrentes, programa tus gastos fijos por confirmar y activa el presupuesto de este mes.",
@@ -1746,6 +1880,20 @@ const INCOME_PRESET_ES: Record<string, string> = {
 export function translateIncomePresetName(name: string, lang: Language): string {
   if (lang !== "es") return name;
   return INCOME_PRESET_ES[name.trim().toLowerCase()] ?? name;
+}
+
+const DEDUCTION_PRESET_ES: Record<string, string> = {
+  ihss: "IHSS",
+  rap: "RAP",
+  "income tax (isr)": "ISR (Impuesto sobre la Renta)",
+  "health insurance": "Seguro Médico",
+  "life insurance": "Seguro de Vida",
+  "pension fund": "Fondo de Pensiones",
+};
+
+export function translateDeductionPresetName(name: string, lang: Language): string {
+  if (lang !== "es") return name;
+  return DEDUCTION_PRESET_ES[name.trim().toLowerCase()] ?? name;
 }
 
 export function translateBudgetStatus(status: BudgetStatus, lang: Language): string {

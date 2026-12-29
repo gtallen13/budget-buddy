@@ -165,11 +165,22 @@ export interface RecurringExpense {
   createdAt: string;
 }
 
+export type DeductionMode = "percentage" | "fixed";
+
+export interface IncomeDeduction {
+  id: string;
+  name: string;
+  mode: DeductionMode; // "percentage" (0..100 of gross) | "fixed" (amount in income currency)
+  value: number;
+}
+
 export interface RecurringIncome {
   id: string;
   userId: string;
   sourceName: string;
-  expectedAmount: number;
+  expectedAmount: number; // Net (post-deduction) take-home monthly amount
+  grossAmount?: number; // Optional pre-tax/gross amount when deductions exist
+  deductions?: IncomeDeduction[]; // Optional automatic payroll deductions (max 20)
   currency: Currency;
   active: boolean;
   createdAt: string;
@@ -180,7 +191,10 @@ export interface MonthlyExchangeRate {
   year: number;
   month: number;
   usdToHnl: number;
-  source: string; // "manual" | "snapshot" | "auto"
+  source: string; // "manual" | "snapshot" | "auto" | "bch"
+  rateDate?: string; // YYYY-MM-DD official BCH rate date
+  buyRate?: number; // BCH Compra (TCR)
+  sellRate?: number; // BCH Venta
   createdAt: string;
 }
 

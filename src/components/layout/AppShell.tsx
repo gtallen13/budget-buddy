@@ -1,10 +1,11 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeftRight,
   BarChart3,
   Bell,
@@ -17,6 +18,7 @@ import {
   Moon,
   PieChart,
   Plus,
+  RefreshCw,
   Snowflake,
   Sun,
   User,
@@ -74,21 +76,34 @@ export function AppShell({ children }: { children: ReactNode }) {
   const hydrated = useBudgetStore((s) => s.hydrated);
   const isAuthenticated = useBudgetStore((s) => s.isAuthenticated);
   const workspace = useBudgetStore((s) => s.workspace);
+  const syncStatus = useBudgetStore((s) => s.syncStatus);
+  const retryCloudSync = useBudgetStore((s) => s.retryCloudSync);
   const activeYear = useBudgetStore((s) => s.activeYear);
   const activeMonth = useBudgetStore((s) => s.activeMonth);
   const hydrate = useBudgetStore((s) => s.hydrate);
   const setActiveMonth = useBudgetStore((s) => s.setActiveMonth);
   const openQuickAdd = useBudgetStore((s) => s.openQuickAdd);
   const setExchangeRateModalOpen = useBudgetStore((s) => s.setExchangeRateModalOpen);
+  const syncBchExchangeRate = useBudgetStore((s) => s.syncBchExchangeRate);
   const toggleTheme = useBudgetStore((s) => s.toggleTheme);
   const openTutorial = useBudgetStore((s) => s.openTutorial);
   const showTutorialPointer = useBudgetStore((s) => s.showTutorialPointer);
   const dismissTutorialPointer = useBudgetStore((s) => s.dismissTutorialPointer);
   const { language, t } = useTranslation();
+  const syncedBchKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     hydrate();
   }, [hydrate]);
+
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated || !workspace || workspace.isDemoData) return;
+    if (workspace.user.onboardingCompleted === false) return;
+    const key = `${workspace.user.id}:${activeYear}-${String(activeMonth).padStart(2, "0")}`;
+    if (syncedBchKeysRef.current.has(key)) return;
+    syncedBchKeysRef.current.add(key);
+    void syncBchExchangeRate({ year: activeYear, month: activeMonth });
+  }, [hydrated, isAuthenticated, workspace, activeYear, activeMonth, syncBchExchangeRate]);
 
   if (!hydrated) {
     return (
@@ -466,6 +481,25 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-5 pb-28 lg:pb-10 min-w-0">
+          {syncStatus === "error" && workspace.user.authProvider !== "guest" && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <span className="flex items-center gap-2 font-medium min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-[#F59E0B]" />
+                <span>{t("prof.syncErrorBanner")}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void retryCloudSync()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-[var(--card)] px-3 py-1.5 text-[11px] font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100/60 dark:hover:bg-amber-500/20 cursor-pointer shrink-0"
+              >
+                <RefreshCw className="h-3 w-3" />
+                {t("prof.retrySync")}
+              </button>
+            </div>
+          )}
           {children}
         </main>
       </div>

@@ -36,6 +36,7 @@ import {
   convertCurrency,
   shiftMonth,
 } from "@/lib/engines/currency";
+import { getRecurringIncomeBreakdown } from "@/lib/engines/incomeDeductions";
 import { formatShortDate, round2, cn } from "@/lib/utils";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -208,9 +209,14 @@ export default function BudgetPage() {
     setWizardOpen(true);
   };
 
-  const wizExpectedIncome = workspace.recurringIncome
-    .filter((r) => wizIncomeIds.includes(r.id))
-    .reduce((a, r) => a + r.expectedAmount, 0);
+  const wizExpectedIncome = round2(
+    workspace.recurringIncome
+      .filter((r) => wizIncomeIds.includes(r.id))
+      .reduce(
+        (a, r) => a + convertCurrency(r.expectedAmount, r.currency, baseCurrency, activeRate),
+        0
+      )
+  );
   const wizAllocatedSum = wizAllocs.reduce((a, b) => a + b.currentAmount, 0);
   const wizEffectiveIncome =
     wizExpectedIncome > 0 ? wizExpectedIncome : activeBudget?.totalIncome ?? 0;
@@ -944,12 +950,14 @@ export default function BudgetPage() {
                   .filter((r) => r.active)
                   .map((r) => {
                     const checked = wizIncomeIds.includes(r.id);
+                    const breakdown = getRecurringIncomeBreakdown(r);
+                    const hasDeductions = breakdown.items.length > 0;
                     return (
                       <label
                         key={r.id}
-                        className="flex items-center justify-between rounded-2xl border border-[var(--border)] p-3.5 cursor-pointer"
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] p-3.5 cursor-pointer"
                       >
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -958,15 +966,33 @@ export default function BudgetPage() {
                                 checked ? prev.filter((id) => id !== r.id) : [...prev, r.id]
                               )
                             }
-                            className="h-4 w-4 accent-[#10B981]"
+                            className="h-4 w-4 shrink-0 accent-[#10B981]"
                           />
-                          <span className="text-sm font-semibold text-[var(--text)]">
-                            {r.sourceName}
-                          </span>
+                          <div className="min-w-0">
+                            <span className="block truncate text-sm font-semibold text-[var(--text)]">
+                              {r.sourceName}
+                            </span>
+                            {hasDeductions && (
+                              <span className="block text-[11px] text-[var(--muted)] tabular-nums">
+                                {t("ri.deductionSummaryLine", {
+                                  gross: formatCurrency(breakdown.grossAmount, r.currency),
+                                  deductions: formatCurrency(breakdown.totalDeductions, r.currency),
+                                  count: breakdown.items.length,
+                                })}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <span className="text-sm font-bold text-[#10B981] tabular-nums">
-                          {formatCurrency(r.expectedAmount, r.currency)}
-                        </span>
+                        <div className="text-right shrink-0">
+                          <span className="block text-sm font-bold text-[#10B981] tabular-nums">
+                            {formatCurrency(breakdown.netAmount, r.currency)}
+                          </span>
+                          {hasDeductions && (
+                            <span className="block text-[10px] font-medium text-[var(--muted)]">
+                              {t("ri.netTag")}
+                            </span>
+                          )}
+                        </div>
                       </label>
                     );
                   })

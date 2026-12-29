@@ -34,7 +34,12 @@ import {
   getBudgetId,
   getExchangeRateForMonth,
   getMonthKey,
+  round4,
 } from "@/lib/engines/currency";
+import {
+  formatDeductionsNote,
+  getRecurringIncomeBreakdown,
+} from "@/lib/engines/incomeDeductions";
 import { syncNotifications } from "@/lib/engines/notificationsEngine";
 import { LANGUAGE_STORAGE_KEY, translate } from "@/lib/i18n/translations";
 import {
@@ -47,6 +52,7 @@ import {
   firebaseRepository,
   getRepository,
   rekeyWorkspaceUserId,
+  shouldCreateFreshWorkspaceOnLoad,
 } from "@/lib/storage/firebaseRepository";
 import { isFirebaseConfigured } from "@/lib/storage/firebaseConfig";
 import {
@@ -73,12 +79,33 @@ export interface QuickAddModalState {
 
 export type TutorialPreference = "auto" | "hint" | "none";
 export type AuthActionResult = { ok: true } | { ok: false; error: string };
+export type SyncStatus = "idle" | "saving" | "synced" | "error";
+
+export interface ExchangeRateMeta {
+  source?: string;
+  rateDate?: string;
+  buyRate?: number;
+  sellRate?: number;
+}
+
+export interface SyncBchResult {
+  ok: boolean;
+  rate?: number;
+  buyRate?: number;
+  sellRate?: number;
+  rateDate?: string | null;
+  source?: "bch" | "auto" | "fallback";
+  sourceName?: string;
+  matchedRequestedMonth?: boolean;
+}
 
 interface BudgetStoreState {
   hydrated: boolean;
   isAuthenticated: boolean;
   authLoading: boolean;
   syncMode: "local" | "firebase";
+  syncStatus: SyncStatus;
+  syncError: string | null;
   language: Language;
   tutorialOpen: boolean;
   showTutorialPointer: boolean;
@@ -95,6 +122,7 @@ interface BudgetStoreState {
   openTutorial: () => void;
   closeTutorial: () => void;
   dismissTutorialPointer: () => void;
+  retryCloudSync: () => Promise<{ ok: boolean; error?: string }>;
 
   // Hydration & Auth
   hydrate: () => Promise<void>;
@@ -136,7 +164,7 @@ interface BudgetStoreState {
     password: string;
     displayName?: string;
   }) => Promise<AuthActionResult>;
-  logout: () => Promise<void>;
+  logout: (options?: { force?: boolean }) => Promise<{ ok: boolean; error?: string }>;
   deleteAccount: (params?: { password?: string }) => Promise<AuthActionResult>;
   updateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   toggleTheme: () => Promise<void>;
@@ -148,7 +176,18 @@ interface BudgetStoreState {
   setExchangeRateModalOpen: (open: boolean) => void;
 
   // Exchange Rate
-  setMonthlyExchangeRate: (year: number, month: number, usdToHnl: number) => Promise<void>;
+  setMonthlyExchangeRate: (
+    year: number,
+    month: number,
+    usdToHnl: number,
+    meta?: ExchangeRateMeta
+  ) => Promise<void>;
+  syncBchExchangeRate: (options?: {
+    year?: number;
+    month?: number;
+    force?: boolean;
+    rateType?: "sell" | "buy";
+  }) => Promise<SyncBchResult>;
 
   // Budgets
   createMonthBudget: (params: {
@@ -510,7 +549,17 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     set({ workspace: next, language: effectiveLang });
     applyThemeClass(next.user.theme);
     saveStoredLanguage(effectiveLang);
-    await getRepository().save(next);
+
+    if (isFirebaseConfigured() && getFirebaseCurrentUser() && !next.isDemoData) {
+      set({ syncStatus: "saving" });
+      const res = await firebaseRepository.saveWithResult(next);
+      set({
+        syncStatus: res.ok ? "synced" : "error",
+        syncError: res.ok ? null : res.error ?? "sync_error",
+      });
+    } else {
+      await getRepository().save(next);
+    }
   };
 
   return {
@@ -518,6 +567,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     isAuthenticated: false,
     authLoading: false,
     syncMode: isFirebaseConfigured() ? "firebase" : "local",
+    syncStatus: "idle",
+    syncError: null,
     language: "en",
     tutorialOpen: false,
     showTutorialPointer: false,
@@ -547,16 +598,60 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     closeTutorial: () => set({ tutorialOpen: false }),
     dismissTutorialPointer: () => set({ showTutorialPointer: false }),
 
+    retryCloudSync: async () => {
+      const ws = get().workspace;
+      if (!ws || ws.isDemoData || !isFirebaseConfigured() || !getFirebaseCurrentUser()) {
+        return { ok: true };
+      }
+      set({ syncStatus: "saving" });
+      const res = await firebaseRepository.flush(ws);
+      set({
+        syncStatus: res.ok ? "synced" : "error",
+        syncError: res.ok ? null : res.error ?? "sync_error",
+      });
+      return res;
+    },
+
     hydrate: async () => {
       const storedLang = readStoredLanguage();
       const firebaseReady = isFirebaseConfigured();
       let loaded: WorkspaceSnapshot | null = null;
+      let loadFailed = false;
+      let loadErrorMsg: string | null = null;
 
       if (firebaseReady) {
         const fbUser = await waitForAuthUser();
         if (fbUser) {
-          loaded = await firebaseRepository.load();
-          if (!loaded) {
+          const loadRes = await firebaseRepository.loadWithStatus();
+          if (loadRes.status === "found") {
+            loaded = loadRes.snapshot;
+            if (loadRes.partialFailures.length > 0) {
+              loadFailed = true;
+              loadErrorMsg = `Partial load failure: ${loadRes.partialFailures.join(", ")}`;
+            }
+          } else if (loadRes.status === "error") {
+            loadFailed = true;
+            loadErrorMsg = translate(storedLang, "auth.cloudLoadFailed");
+            if (loadRes.cachedFallback && loadRes.cachedFallback.user.id === fbUser.uid) {
+              loaded = loadRes.cachedFallback;
+            } else {
+              // Never create a fresh empty workspace or overwrite cloud data on a load error
+              saveStoredLanguage(storedLang);
+              const now = new Date();
+              set({
+                hydrated: true,
+                isAuthenticated: false,
+                syncMode: "firebase",
+                syncStatus: "error",
+                syncError: loadErrorMsg,
+                language: storedLang,
+                workspace: null,
+                activeYear: now.getFullYear(),
+                activeMonth: now.getMonth() + 1,
+              });
+              return;
+            }
+          } else if (shouldCreateFreshWorkspaceOnLoad(loadRes.status)) {
             const localFallback = await localRepository.load();
             if (
               localFallback &&
@@ -586,7 +681,11 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
               });
               loaded = rekeyWorkspaceUserId(loaded, fbUser.uid);
             }
-            await firebaseRepository.save(loaded);
+            const saveRes = await firebaseRepository.saveWithResult(loaded);
+            if (!saveRes.ok) {
+              loadFailed = true;
+              loadErrorMsg = saveRes.error ?? "sync_error";
+            }
           }
         } else {
           // Offline/local-only guest session still works even when Firebase env vars exist
@@ -615,13 +714,23 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         const { year, month } = getDefaultMonthForWorkspace(migratedWs);
         const finalized = finalizeWorkspace(migratedWs, year, month, lang);
         applyThemeClass(finalized.user.theme);
-        if (migrated) {
-          await getRepository().save(finalized);
+        if (migrated && !loadFailed) {
+          if (firebaseReady && getFirebaseCurrentUser() && !finalized.isDemoData) {
+            const saveRes = await firebaseRepository.saveWithResult(finalized);
+            if (!saveRes.ok) {
+              loadFailed = true;
+              loadErrorMsg = saveRes.error ?? "sync_error";
+            }
+          } else {
+            await getRepository().save(finalized);
+          }
         }
         set({
           hydrated: true,
           isAuthenticated: true,
           syncMode: firebaseReady ? "firebase" : "local",
+          syncStatus: loadFailed ? "error" : firebaseReady && getFirebaseCurrentUser() ? "synced" : "idle",
+          syncError: loadFailed ? loadErrorMsg : null,
           language: lang,
           workspace: finalized,
           activeYear: year,
@@ -634,6 +743,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           hydrated: true,
           isAuthenticated: false,
           syncMode: firebaseReady ? "firebase" : "local",
+          syncStatus: "idle",
+          syncError: null,
           language: storedLang,
           workspace: null,
           activeYear: now.getFullYear(),
@@ -675,6 +786,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         tutorialOpen: skipSetup ? pref === "auto" : false,
         showTutorialPointer: skipSetup ? pref === "hint" : false,
         pendingTutorialPref: skipSetup ? "none" : pref,
+        syncStatus: "idle",
+        syncError: null,
       });
       applyThemeClass(finalized.user.theme);
       saveStoredLanguage(lang);
@@ -694,6 +807,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         applyToCurrentMonth: params.applyToCurrentMonth,
         year: activeYear,
         month: activeMonth,
+        lang: language,
       });
       await persist(updated, language);
       set({
@@ -714,9 +828,43 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         }
 
         const fbUser = await firebaseSignInWithGoogle();
-        let ws = await firebaseRepository.load();
-        const isBrandNew = !ws;
-        if (!ws) {
+        const loadRes = await firebaseRepository.loadWithStatus();
+
+        if (loadRes.status === "error") {
+          if (loadRes.cachedFallback && loadRes.cachedFallback.user.id === fbUser.uid) {
+            const { ws: migratedWs } = migrateWorkspace(loadRes.cachedFallback);
+            const { year, month } = getDefaultMonthForWorkspace(migratedWs);
+            const finalized = finalizeWorkspace(migratedWs, year, month, lang);
+            applyThemeClass(finalized.user.theme);
+            saveStoredLanguage(lang);
+            set({
+              authLoading: false,
+              isAuthenticated: true,
+              syncStatus: "error",
+              syncError: translate(lang, "auth.cloudLoadFailed"),
+              workspace: finalized,
+              activeYear: year,
+              activeMonth: month,
+              tutorialOpen: pref === "auto",
+              showTutorialPointer: pref === "hint",
+              pendingTutorialPref: "none",
+            });
+            return { ok: true };
+          }
+          try {
+            await firebaseSignOut();
+          } catch {
+            // ignore sign-out error on failed load
+          }
+          set({ authLoading: false, syncStatus: "error", syncError: translate(lang, "auth.cloudLoadFailed") });
+          return { ok: false, error: translate(lang, "auth.cloudLoadFailed") };
+        }
+
+        let ws: WorkspaceSnapshot;
+        const isBrandNew = shouldCreateFreshWorkspaceOnLoad(loadRes.status);
+        let hasPartialFailure = false;
+
+        if (loadRes.status === "not_found") {
           ws = createFreshGuestWorkspace({
             displayName: resolveFirebaseDisplayName(fbUser),
             email: fbUser.email ?? "",
@@ -730,6 +878,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
             authProvider: "google",
           });
         } else {
+          hasPartialFailure = loadRes.partialFailures.length > 0;
+          ws = loadRes.snapshot;
           const cleanEmail =
             fbUser.email ||
             (ws.user.email === "google@budgetbuddy.app" ? "" : ws.user.email);
@@ -744,15 +894,31 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
             },
           };
         }
+
         const { ws: migratedWs } = migrateWorkspace(ws);
         const { year, month } = getDefaultMonthForWorkspace(migratedWs);
         const finalized = finalizeWorkspace(migratedWs, year, month, lang);
         applyThemeClass(finalized.user.theme);
         saveStoredLanguage(lang);
-        await firebaseRepository.save(finalized);
+
+        let syncStatus: SyncStatus = "synced";
+        let syncError: string | null = null;
+        if (hasPartialFailure) {
+          syncStatus = "error";
+          syncError = translate(lang, "auth.cloudLoadFailed");
+        } else {
+          const saveRes = await firebaseRepository.saveWithResult(finalized);
+          if (!saveRes.ok) {
+            syncStatus = "error";
+            syncError = saveRes.error ?? "sync_error";
+          }
+        }
+
         set({
           authLoading: false,
           isAuthenticated: true,
+          syncStatus,
+          syncError,
           workspace: finalized,
           activeYear: year,
           activeMonth: month,
@@ -778,9 +944,43 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         }
 
         const fbUser = await firebaseSignInWithEmail(email, password);
-        let ws = await firebaseRepository.load();
-        const isBrandNew = !ws;
-        if (!ws) {
+        const loadRes = await firebaseRepository.loadWithStatus();
+
+        if (loadRes.status === "error") {
+          if (loadRes.cachedFallback && loadRes.cachedFallback.user.id === fbUser.uid) {
+            const { ws: migratedWs } = migrateWorkspace(loadRes.cachedFallback);
+            const { year, month } = getDefaultMonthForWorkspace(migratedWs);
+            const finalized = finalizeWorkspace(migratedWs, year, month, lang);
+            applyThemeClass(finalized.user.theme);
+            saveStoredLanguage(lang);
+            set({
+              authLoading: false,
+              isAuthenticated: true,
+              syncStatus: "error",
+              syncError: translate(lang, "auth.cloudLoadFailed"),
+              workspace: finalized,
+              activeYear: year,
+              activeMonth: month,
+              tutorialOpen: pref === "auto",
+              showTutorialPointer: pref === "hint",
+              pendingTutorialPref: "none",
+            });
+            return { ok: true };
+          }
+          try {
+            await firebaseSignOut();
+          } catch {
+            // ignore sign-out error on failed load
+          }
+          set({ authLoading: false, syncStatus: "error", syncError: translate(lang, "auth.cloudLoadFailed") });
+          return { ok: false, error: translate(lang, "auth.cloudLoadFailed") };
+        }
+
+        let ws: WorkspaceSnapshot;
+        const isBrandNew = shouldCreateFreshWorkspaceOnLoad(loadRes.status);
+        let hasPartialFailure = false;
+
+        if (loadRes.status === "not_found") {
           ws = createFreshGuestWorkspace({
             displayName: resolveFirebaseDisplayName(fbUser),
             email: fbUser.email ?? email,
@@ -794,6 +994,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
             authProvider: "email",
           });
         } else {
+          hasPartialFailure = loadRes.partialFailures.length > 0;
+          ws = loadRes.snapshot;
           ws = {
             ...ws,
             user: {
@@ -805,15 +1007,31 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
             },
           };
         }
+
         const { ws: migratedWs } = migrateWorkspace(ws);
         const { year, month } = getDefaultMonthForWorkspace(migratedWs);
         const finalized = finalizeWorkspace(migratedWs, year, month, lang);
         applyThemeClass(finalized.user.theme);
         saveStoredLanguage(lang);
-        await firebaseRepository.save(finalized);
+
+        let syncStatus: SyncStatus = "synced";
+        let syncError: string | null = null;
+        if (hasPartialFailure) {
+          syncStatus = "error";
+          syncError = translate(lang, "auth.cloudLoadFailed");
+        } else {
+          const saveRes = await firebaseRepository.saveWithResult(finalized);
+          if (!saveRes.ok) {
+            syncStatus = "error";
+            syncError = saveRes.error ?? "sync_error";
+          }
+        }
+
         set({
           authLoading: false,
           isAuthenticated: true,
+          syncStatus,
+          syncError,
           workspace: finalized,
           activeYear: year,
           activeMonth: month,
@@ -857,10 +1075,12 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         const finalized = finalizeWorkspace(ws, year, month, lang);
         applyThemeClass(finalized.user.theme);
         saveStoredLanguage(lang);
-        await firebaseRepository.save(finalized);
+        const saveRes = await firebaseRepository.saveWithResult(finalized);
         set({
           authLoading: false,
           isAuthenticated: true,
+          syncStatus: saveRes.ok ? "synced" : "error",
+          syncError: saveRes.ok ? null : saveRes.error ?? "sync_error",
           workspace: finalized,
           activeYear: year,
           activeMonth: month,
@@ -941,7 +1161,26 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       }
     },
 
-    logout: async () => {
+    logout: async (options = {}) => {
+      const ws = get().workspace;
+      const lang = get().language;
+      if (
+        isFirebaseConfigured() &&
+        getFirebaseCurrentUser() &&
+        ws &&
+        !ws.isDemoData &&
+        ws.user.authProvider !== "guest" &&
+        !options.force
+      ) {
+        const flushed = await firebaseRepository.flush(ws);
+        if (!flushed.ok) {
+          set({
+            syncStatus: "error",
+            syncError: flushed.error ?? "sync_failed",
+          });
+          return { ok: false, error: translate(lang, "prof.signOutSyncFailed") };
+        }
+      }
       if (isFirebaseConfigured() && getFirebaseCurrentUser()) {
         try {
           await firebaseSignOut();
@@ -955,6 +1194,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       set({
         isAuthenticated: false,
         workspace: null,
+        syncStatus: "idle",
+        syncError: null,
         tutorialOpen: false,
         showTutorialPointer: false,
         pendingTutorialPref: "none",
@@ -962,6 +1203,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         activeMonth: now.getMonth() + 1,
         quickAddModal: { open: false, defaultType: "expense", editingTransaction: null },
       });
+      return { ok: true };
     },
 
     deleteAccount: async (params = {}) => {
@@ -1102,27 +1344,123 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       set({ exchangeRateModalOpen: open });
     },
 
-    setMonthlyExchangeRate: async (year, month, usdToHnl) => {
+    setMonthlyExchangeRate: async (year, month, usdToHnl, meta) => {
       const ws = get().workspace;
-      if (!ws || usdToHnl <= 0) return;
+      if (!ws || !Number.isFinite(usdToHnl) || usdToHnl <= 0) return;
       const id = getMonthKey(year, month);
-      const exists = ws.monthlyExchangeRates.some((r) => r.id === id);
-      const nextRates = exists
-        ? ws.monthlyExchangeRates.map((r) =>
-            r.id === id ? { ...r, usdToHnl: round2(usdToHnl), source: "manual" } : r
-          )
-        : [
-            ...ws.monthlyExchangeRates,
-            {
-              id,
-              year,
-              month,
-              usdToHnl: round2(usdToHnl),
-              source: "manual",
-              createdAt: new Date().toISOString(),
-            },
-          ];
+      const source = meta?.source ?? "manual";
+      const rounded = round4(usdToHnl);
+      const existing = ws.monthlyExchangeRates.find((r) => r.id === id);
+      const safeBuy =
+        meta?.buyRate !== undefined && Number.isFinite(meta.buyRate) && meta.buyRate > 0
+          ? round4(meta.buyRate)
+          : undefined;
+      const safeSell =
+        meta?.sellRate !== undefined && Number.isFinite(meta.sellRate) && meta.sellRate > 0
+          ? round4(meta.sellRate)
+          : undefined;
+      const nextEntry = {
+        id,
+        year,
+        month,
+        usdToHnl: rounded,
+        source,
+        ...(meta?.rateDate ? { rateDate: meta.rateDate } : {}),
+        ...(safeBuy !== undefined ? { buyRate: safeBuy } : {}),
+        ...(safeSell !== undefined ? { sellRate: safeSell } : {}),
+        createdAt: existing ? existing.createdAt : new Date().toISOString(),
+      };
+      const nextRates = existing
+        ? ws.monthlyExchangeRates.map((r) => (r.id === id ? nextEntry : r))
+        : [...ws.monthlyExchangeRates, nextEntry];
       await persist({ ...ws, monthlyExchangeRates: nextRates });
+    },
+
+    syncBchExchangeRate: async (options = {}) => {
+      const ws = get().workspace;
+      if (!ws || ws.isDemoData) return { ok: false };
+      const year = options.year ?? get().activeYear;
+      const month = options.month ?? get().activeMonth;
+      const rateType = options.rateType ?? "sell";
+      const monthKey = getMonthKey(year, month);
+      const todayIso = getTodayDateOnly();
+      const [nowYear, nowMonth] = todayIso.split("-").map(Number);
+      const isFuture = year > nowYear || (year === nowYear && month > nowMonth);
+      const isCurrentRealMonth = year === nowYear && month === nowMonth;
+      const existing = ws.monthlyExchangeRates.find((r) => r.id === monthKey);
+
+      if (!options.force) {
+        if (existing?.source === "manual") return { ok: false };
+        if (isFuture) return { ok: false };
+        if (existing?.source === "bch") {
+          if (isCurrentRealMonth && existing.rateDate === todayIso) {
+            return {
+              ok: true,
+              rate: existing.usdToHnl,
+              buyRate: existing.buyRate,
+              sellRate: existing.sellRate,
+              rateDate: existing.rateDate ?? null,
+              source: "bch",
+              sourceName: "Banco Central de Honduras",
+              matchedRequestedMonth: true,
+            };
+          }
+          if (!isCurrentRealMonth && existing.rateDate?.startsWith(monthKey)) {
+            return {
+              ok: true,
+              rate: existing.usdToHnl,
+              buyRate: existing.buyRate,
+              sellRate: existing.sellRate,
+              rateDate: existing.rateDate ?? null,
+              source: "bch",
+              sourceName: "Banco Central de Honduras",
+              matchedRequestedMonth: true,
+            };
+          }
+        }
+      }
+
+      try {
+        const res = await fetch(`/api/exchange-rate?year=${year}&month=${month}`);
+        if (!res.ok) return { ok: false };
+        const data = (await res.json()) as {
+          usdToHnl?: number;
+          buyRate?: number;
+          sellRate?: number;
+          rateDate?: string | null;
+          matchedRequestedMonth?: boolean;
+          source?: "bch" | "auto" | "fallback";
+          sourceName?: string;
+        };
+        if (data.source === "bch" || data.source === "auto") {
+          const rawChosen = rateType === "buy" ? data.buyRate : data.sellRate;
+          const chosen = Number(rawChosen ?? data.usdToHnl);
+          if (!Number.isFinite(chosen) || chosen <= 0) return { ok: false };
+          await get().setMonthlyExchangeRate(year, month, chosen, {
+            source: data.source,
+            rateDate: data.rateDate ?? undefined,
+            buyRate: data.buyRate,
+            sellRate: data.sellRate,
+          });
+          return {
+            ok: true,
+            rate: round4(chosen),
+            buyRate: data.buyRate,
+            sellRate: data.sellRate,
+            rateDate: data.rateDate ?? null,
+            source: data.source,
+            sourceName: data.sourceName,
+            matchedRequestedMonth: data.matchedRequestedMonth,
+          };
+        }
+        return {
+          ok: false,
+          source: data.source,
+          sourceName: data.sourceName,
+        };
+      } catch {
+        return { ok: false };
+      }
     },
 
     createMonthBudget: async ({
@@ -1166,6 +1504,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         selectedExpenseIds,
         customAllocations,
         activateImmediately,
+        lang: get().language,
       });
 
       const updatedBudgets = activateImmediately
@@ -1693,6 +2032,10 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         budgets = [targetBudget, ...budgets];
       }
 
+      const breakdown = getRecurringIncomeBreakdown(rec);
+      const netOriginal = breakdown.netAmount;
+      const notes = formatDeductionsNote(breakdown, rec.currency, get().language);
+
       const newTx: Transaction = {
         id: generateId("tx"),
         userId: ws.user.id,
@@ -1700,15 +2043,16 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         type: "income",
         sourceName: rec.sourceName,
         description: rec.sourceName,
-        amountOriginal: round2(rec.expectedAmount),
+        amountOriginal: netOriginal,
         currency: rec.currency,
         exchangeRate: rate,
         amountBaseCurrency: convertCurrency(
-          rec.expectedAmount,
+          netOriginal,
           rec.currency,
           ws.user.baseCurrency,
           rate
         ),
+        notes,
         date: `${monthKey}-01`,
         recurringIncomeId: rec.id,
         recurringConfirmed: true,

@@ -22,7 +22,7 @@ rules_version = '2';
 // - recurringExpenses/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..160), expectedAmount,
 //   currency, categoryId (1..120), paymentMethodId?, dueDay? (int 1..31), active, createdAt (ISO, immutable).
 // - recurringIncome/{docId}: docId == auth.uid + '_' + id, userId (immutable), sourceName (1..160),
-//   expectedAmount, currency, active, createdAt (ISO, immutable).
+//   expectedAmount (net >= 0), grossAmount? (pre-tax >= 0), deductions? (list <= 20), currency, active, createdAt (ISO, immutable).
 // - notifications/{docId}: docId == auth.uid + '_' + id, userId (immutable), key?, title (1..200),
 //   message (1..1000), severity, isRead, actionType?, actionPayload? (validated non-empty map requiring actionType),
 //   expiresAt (ISO), createdAt (ISO, immutable).
@@ -30,7 +30,7 @@ rules_version = '2';
 //   month? (immutable), earnedAt (ISO, immutable).
 // - monthlyExchangeRates/{docId}: docId == auth.uid + '_' + id (where id == YYYY-MM matching year/month),
 //   userId (immutable), year (int 2000..2200, immutable), month (int 1..12, immutable), usdToHnl,
-//   source ('manual'|'snapshot'|'auto'), createdAt (ISO, immutable).
+//   source ('manual'|'snapshot'|'auto'|'bch'), rateDate? (YYYY-MM-DD), buyRate? (0..1000), sellRate? (0..1000), createdAt (ISO, immutable).
 // - debts/{docId}: docId == auth.uid + '_' + id, userId (immutable), name (1..120),
 //   type ('credit_card'|'personal_loan'|'auto_loan'|'student_loan'|'medical'|'mortgage'|'other'),
 //   currency ('HNL'|'USD'), originalBalance (0..1000000000), currentBalance (0..1000000000),
@@ -279,11 +279,13 @@ service cloud.firestore {
 
     function isValidRecurringIncome(data) {
       return data.keys().hasAll(['id', 'userId', 'sourceName', 'expectedAmount', 'currency', 'active', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'sourceName', 'expectedAmount', 'currency', 'active', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'sourceName', 'expectedAmount', 'grossAmount', 'deductions', 'currency', 'active', 'createdAt'])
         && isNonEmptyString(data.id, 120)
         && isNonEmptyString(data.userId, 128)
         && isNonEmptyString(data.sourceName, 160)
         && isNonNegNumber(data.expectedAmount, 1000000000)
+        && (!('grossAmount' in data) || isNonNegNumber(data.grossAmount, 1000000000))
+        && (!('deductions' in data) || (data.deductions is list && data.deductions.size() <= 20))
         && isCurrency(data.currency)
         && data.active is bool
         && isValidIsoTimestamp(data.createdAt);
@@ -317,14 +319,17 @@ service cloud.firestore {
 
     function isValidMonthlyExchangeRate(data) {
       return data.keys().hasAll(['id', 'userId', 'year', 'month', 'usdToHnl', 'source', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'year', 'month', 'usdToHnl', 'source', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'year', 'month', 'usdToHnl', 'source', 'rateDate', 'buyRate', 'sellRate', 'createdAt'])
         && isNonEmptyString(data.id, 40)
         && isNonEmptyString(data.userId, 128)
         && data.year is int && data.year >= 2000 && data.year <= 2200
         && data.month is int && data.month >= 1 && data.month <= 12
         && isValidMonthKey(data.id, data.year, data.month)
         && data.usdToHnl is number && data.usdToHnl > 0 && data.usdToHnl <= 1000
-        && data.source in ['manual', 'snapshot', 'auto']
+        && data.source in ['manual', 'snapshot', 'auto', 'bch']
+        && (!('rateDate' in data) || isValidDateString(data.rateDate))
+        && (!('buyRate' in data) || (data.buyRate is number && data.buyRate > 0 && data.buyRate <= 1000))
+        && (!('sellRate' in data) || (data.sellRate is number && data.sellRate > 0 && data.sellRate <= 1000))
         && isValidIsoTimestamp(data.createdAt);
     }
 

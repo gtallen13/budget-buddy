@@ -149,6 +149,33 @@ async function commitChunked(db: Firestore, ops: PendingOp[]): Promise<void> {
   }
 }
 
+export type LoadWorkspaceResult =
+  | { status: "found"; snapshot: WorkspaceSnapshot; partialFailures: UserCollectionName[] }
+  | { status: "not_found" }
+  | { status: "error"; error: unknown; cachedFallback: WorkspaceSnapshot | null };
+
+export function shouldCreateFreshWorkspaceOnLoad(
+  status: LoadWorkspaceResult["status"]
+): boolean {
+  return status === "not_found";
+}
+
+function emptyIdsMap(): Record<UserCollectionName, string[]> {
+  return {
+    categories: [],
+    paymentMethods: [],
+    budgets: [],
+    transactions: [],
+    recurringExpenses: [],
+    recurringIncome: [],
+    notifications: [],
+    achievements: [],
+    monthlyExchangeRates: [],
+    debts: [],
+    debtPayments: [],
+  };
+}
+
 /**
  * Production Cloud Firestore repository with:
  * - Strict owner-only reads/writes scoped to `request.auth.uid`
@@ -156,11 +183,16 @@ async function commitChunked(db: Firestore, ops: PendingOp[]): Promise<void> {
  * - Chunked batches (<= 400 ops per commit)
  * - UID-prefixed doc IDs across all non-budget collections (seamless migration from legacy un-prefixed docs)
  * - Diff-based deletions (deleted items and legacy un-prefixed duplicates are removed in Firestore)
+ * - Partial-failure protection (`Promise.allSettled`) so a single failing collection never wipes user data
+ * - Serialized cloud writes with `flush()` support before sign-out
  * - Complete local-first fallback when NEXT_PUBLIC_FIREBASE_* keys are unset
  */
 export class FirebaseRepository implements DataRepository {
   private syncedIds = new Map<UserCollectionName, Set<string>>();
   private syncedUid: string | null = null;
+  private failedLoadCollections = new Set<UserCollectionName>();
+  private saveChain: Promise<{ ok: boolean; error?: string }> = Promise.resolve({ ok: true });
+  private lastSaveResult: { ok: boolean; error?: string } = { ok: true };
 
   getMode(): "local" | "firebase" {
     return isFirebaseConfigured() ? "firebase" : "local";
@@ -173,197 +205,278 @@ export class FirebaseRepository implements DataRepository {
   resetSyncCache() {
     this.syncedIds.clear();
     this.syncedUid = null;
+    this.failedLoadCollections.clear();
+    this.lastSaveResult = { ok: true };
   }
 
-  private recordSyncedIds(uid: string, map: Record<UserCollectionName, string[]>) {
-    this.syncedUid = uid;
-    this.syncedIds.clear();
-    for (const name of USER_COLLECTIONS) {
-      this.syncedIds.set(name, new Set(map[name]));
-    }
-  }
-
-  async load(): Promise<WorkspaceSnapshot | null> {
+  async loadWithStatus(): Promise<LoadWorkspaceResult> {
     const services = getFirebaseServices();
     if (!services || !services.auth.currentUser) {
-      return localRepository.load();
+      const local = await localRepository.load();
+      return local
+        ? { status: "found", snapshot: local, partialFailures: [] }
+        : { status: "not_found" };
     }
 
     const uid = services.auth.currentUser.uid;
+    let userDocSnap;
     try {
-      const fetchUserCol = async <T>(name: UserCollectionName): Promise<{ id: string; data: T }[]> => {
-        const snap = await getDocs(
-          query(collection(services.db, name), where("userId", "==", uid))
-        );
-        return snap.docs.map((d) => ({ id: d.id, data: d.data() as T }));
-      };
-
-      const [
-        userDocSnap,
-        categories,
-        paymentMethods,
-        budgets,
-        transactions,
-        recurringExpenses,
-        recurringIncome,
-        notifications,
-        achievements,
-        rates,
-        debts,
-        debtPayments,
-      ] = await Promise.all([
-        getDoc(doc(services.db, "users", uid)),
-        fetchUserCol<WorkspaceSnapshot["categories"][number]>("categories"),
-        fetchUserCol<WorkspaceSnapshot["paymentMethods"][number]>("paymentMethods"),
-        fetchUserCol<WorkspaceSnapshot["budgets"][number]>("budgets"),
-        fetchUserCol<WorkspaceSnapshot["transactions"][number]>("transactions"),
-        fetchUserCol<WorkspaceSnapshot["recurringExpenses"][number]>("recurringExpenses"),
-        fetchUserCol<WorkspaceSnapshot["recurringIncome"][number]>("recurringIncome"),
-        fetchUserCol<WorkspaceSnapshot["notifications"][number]>("notifications"),
-        fetchUserCol<WorkspaceSnapshot["achievementUnlocks"][number]>("achievements"),
-        fetchUserCol<WorkspaceSnapshot["monthlyExchangeRates"][number]>("monthlyExchangeRates"),
-        fetchUserCol<WorkspaceSnapshot["debts"][number]>("debts"),
-        fetchUserCol<WorkspaceSnapshot["debtPayments"][number]>("debtPayments"),
-      ]);
-
-      if (!userDocSnap.exists()) {
-        return null;
-      }
-
-      const user = userDocSnap.data() as WorkspaceSnapshot["user"];
-      this.recordSyncedIds(uid, {
-        categories: categories.map((x) => x.id),
-        paymentMethods: paymentMethods.map((x) => x.id),
-        budgets: budgets.map((x) => x.id),
-        transactions: transactions.map((x) => x.id),
-        recurringExpenses: recurringExpenses.map((x) => x.id),
-        recurringIncome: recurringIncome.map((x) => x.id),
-        notifications: notifications.map((x) => x.id),
-        achievements: achievements.map((x) => x.id),
-        monthlyExchangeRates: rates.map((x) => x.id),
-        debts: debts.map((x) => x.id),
-        debtPayments: debtPayments.map((x) => x.id),
-      });
-
-      const snapshot: WorkspaceSnapshot = {
-        version: 3,
-        isDemoData: false,
-        user: { ...user, id: uid },
-        categories: dedupeById(uid, categories),
-        paymentMethods: dedupeById(uid, paymentMethods),
-        budgets: budgets.map((x) => x.data),
-        transactions: dedupeById(uid, transactions),
-        recurringExpenses: dedupeById(uid, recurringExpenses),
-        recurringIncome: dedupeById(uid, recurringIncome),
-        notifications: dedupeById(uid, notifications),
-        achievementUnlocks: dedupeById(uid, achievements),
-        monthlyExchangeRates: dedupeById(uid, rates),
-        debts: dedupeById(uid, debts),
-        debtPayments: dedupeById(uid, debtPayments),
-        debtPlan: user.debtPlan ?? {
-          extraMonthlyPayment: 0,
-          cushionTipDismissed: false,
-          updatedAt: user.updatedAt ?? new Date().toISOString(),
-        },
-      };
-
-      await localRepository.save(snapshot);
-      return snapshot;
+      userDocSnap = await getDoc(doc(services.db, "users", uid));
     } catch (err) {
-      console.error("Firestore load failed, falling back to local cache:", err);
+      console.error("Firestore user profile load failed:", err);
       const cached = await localRepository.load();
-      return cached && cached.user.id === uid ? cached : null;
+      return {
+        status: "error",
+        error: err,
+        cachedFallback: cached && cached.user.id === uid ? cached : null,
+      };
     }
+
+    if (!userDocSnap.exists()) {
+      this.failedLoadCollections.clear();
+      return { status: "not_found" };
+    }
+
+    const cached = await localRepository.load();
+    const matchingCache = cached && cached.user.id === uid ? cached : null;
+
+    const fetchUserCol = async <T>(
+      name: UserCollectionName
+    ): Promise<{ id: string; data: T }[]> => {
+      const snap = await getDocs(
+        query(collection(services.db, name), where("userId", "==", uid))
+      );
+      return snap.docs.map((d) => ({ id: d.id, data: d.data() as T }));
+    };
+
+    const settled = await Promise.allSettled([
+      fetchUserCol<WorkspaceSnapshot["categories"][number]>("categories"),
+      fetchUserCol<WorkspaceSnapshot["paymentMethods"][number]>("paymentMethods"),
+      fetchUserCol<WorkspaceSnapshot["budgets"][number]>("budgets"),
+      fetchUserCol<WorkspaceSnapshot["transactions"][number]>("transactions"),
+      fetchUserCol<WorkspaceSnapshot["recurringExpenses"][number]>("recurringExpenses"),
+      fetchUserCol<WorkspaceSnapshot["recurringIncome"][number]>("recurringIncome"),
+      fetchUserCol<WorkspaceSnapshot["notifications"][number]>("notifications"),
+      fetchUserCol<WorkspaceSnapshot["achievementUnlocks"][number]>("achievements"),
+      fetchUserCol<WorkspaceSnapshot["monthlyExchangeRates"][number]>("monthlyExchangeRates"),
+      fetchUserCol<WorkspaceSnapshot["debts"][number]>("debts"),
+      fetchUserCol<WorkspaceSnapshot["debtPayments"][number]>("debtPayments"),
+    ]);
+
+    const partialFailures: UserCollectionName[] = [];
+    this.failedLoadCollections.clear();
+    if (this.syncedUid !== uid) {
+      this.syncedIds.clear();
+      this.syncedUid = uid;
+    }
+
+    let firstError: unknown = null;
+    const readSettled = <T>(
+      idx: number,
+      name: UserCollectionName
+    ): { ok: true; rows: { id: string; data: T }[] } | { ok: false } => {
+      const result = settled[idx];
+      if (result.status === "fulfilled") {
+        const rows = result.value as { id: string; data: T }[];
+        this.syncedIds.set(name, new Set(rows.map((x) => x.id)));
+        return { ok: true, rows };
+      }
+      if (firstError === null) firstError = result.reason;
+      console.error(`Firestore collection load failed for ${name}:`, result.reason);
+      partialFailures.push(name);
+      this.failedLoadCollections.add(name);
+      // Do NOT record failed collection IDs so diff-delete never removes unreadable docs
+      this.syncedIds.delete(name);
+      return { ok: false };
+    };
+
+    const catRes = readSettled<WorkspaceSnapshot["categories"][number]>(0, "categories");
+    const pmRes = readSettled<WorkspaceSnapshot["paymentMethods"][number]>(1, "paymentMethods");
+    const budRes = readSettled<WorkspaceSnapshot["budgets"][number]>(2, "budgets");
+    const txRes = readSettled<WorkspaceSnapshot["transactions"][number]>(3, "transactions");
+    const reRes = readSettled<WorkspaceSnapshot["recurringExpenses"][number]>(4, "recurringExpenses");
+    const riRes = readSettled<WorkspaceSnapshot["recurringIncome"][number]>(5, "recurringIncome");
+    const ntfRes = readSettled<WorkspaceSnapshot["notifications"][number]>(6, "notifications");
+    const achRes = readSettled<WorkspaceSnapshot["achievementUnlocks"][number]>(7, "achievements");
+    const fxRes = readSettled<WorkspaceSnapshot["monthlyExchangeRates"][number]>(8, "monthlyExchangeRates");
+    const debtRes = readSettled<WorkspaceSnapshot["debts"][number]>(9, "debts");
+    const dpRes = readSettled<WorkspaceSnapshot["debtPayments"][number]>(10, "debtPayments");
+
+    if (!catRes.ok && !budRes.ok && !txRes.ok) {
+      return {
+        status: "error",
+        error: firstError ?? new Error("Failed to load core Firestore collections"),
+        cachedFallback: matchingCache,
+      };
+    }
+
+    const user = userDocSnap.data() as WorkspaceSnapshot["user"];
+    const snapshot: WorkspaceSnapshot = {
+      version: 3,
+      isDemoData: false,
+      user: { ...user, id: uid },
+      categories: catRes.ok ? dedupeById(uid, catRes.rows) : matchingCache?.categories ?? [],
+      paymentMethods: pmRes.ok ? dedupeById(uid, pmRes.rows) : matchingCache?.paymentMethods ?? [],
+      budgets: budRes.ok ? budRes.rows.map((x) => x.data) : matchingCache?.budgets ?? [],
+      transactions: txRes.ok ? dedupeById(uid, txRes.rows) : matchingCache?.transactions ?? [],
+      recurringExpenses: reRes.ok
+        ? dedupeById(uid, reRes.rows)
+        : matchingCache?.recurringExpenses ?? [],
+      recurringIncome: riRes.ok
+        ? dedupeById(uid, riRes.rows)
+        : matchingCache?.recurringIncome ?? [],
+      notifications: ntfRes.ok
+        ? dedupeById(uid, ntfRes.rows)
+        : matchingCache?.notifications ?? [],
+      achievementUnlocks: achRes.ok
+        ? dedupeById(uid, achRes.rows)
+        : matchingCache?.achievementUnlocks ?? [],
+      monthlyExchangeRates: fxRes.ok
+        ? dedupeById(uid, fxRes.rows)
+        : matchingCache?.monthlyExchangeRates ?? [],
+      debts: debtRes.ok ? dedupeById(uid, debtRes.rows) : matchingCache?.debts ?? [],
+      debtPayments: dpRes.ok
+        ? dedupeById(uid, dpRes.rows)
+        : matchingCache?.debtPayments ?? [],
+      debtPlan: user.debtPlan ?? {
+        extraMonthlyPayment: 0,
+        cushionTipDismissed: false,
+        updatedAt: user.updatedAt ?? new Date().toISOString(),
+      },
+    };
+
+    await localRepository.save(snapshot);
+    return { status: "found", snapshot, partialFailures };
   }
 
-  async save(snapshot: WorkspaceSnapshot): Promise<void> {
+  async load(): Promise<WorkspaceSnapshot | null> {
+    const res = await this.loadWithStatus();
+    if (res.status === "found") return res.snapshot;
+    if (res.status === "error") return res.cachedFallback;
+    return null;
+  }
+
+  async saveWithResult(
+    snapshot: WorkspaceSnapshot
+  ): Promise<{ ok: boolean; error?: string }> {
     // Always mirror locally for instant offline-first responsiveness
     await localRepository.save(snapshot);
 
     const services = getFirebaseServices();
-    if (!services || !services.auth.currentUser) return;
+    if (!services || !services.auth.currentUser) return { ok: true };
     // Never upload Alex's sample demo workspace into a user's real cloud account
-    if (snapshot.isDemoData) return;
+    if (snapshot.isDemoData) return { ok: true };
 
     const uid = services.auth.currentUser.uid;
-    try {
-      const ops: PendingOp[] = [];
-      ops.push({
-        kind: "set",
-        ref: doc(services.db, "users", uid),
-        data: stripUndefined({
-          ...snapshot.user,
-          id: uid,
-          debtPlan: snapshot.debtPlan,
-        }) as unknown as Record<string, unknown>,
-      });
+    const runFirestoreWrite = async (): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const ops: PendingOp[] = [];
+        ops.push({
+          kind: "set",
+          ref: doc(services.db, "users", uid),
+          data: stripUndefined({
+            ...snapshot.user,
+            id: uid,
+            debtPlan: snapshot.debtPlan,
+          }) as unknown as Record<string, unknown>,
+        });
 
-      const docIdFor = (name: UserCollectionName, itemId: string) =>
-        docIdForCollection(name, uid, itemId);
+        const docIdFor = (name: UserCollectionName, itemId: string) =>
+          docIdForCollection(name, uid, itemId);
 
-      const collectionMap: Record<UserCollectionName, { id: string }[]> = {
-        categories: snapshot.categories,
-        paymentMethods: snapshot.paymentMethods,
-        budgets: snapshot.budgets,
-        transactions: snapshot.transactions,
-        recurringExpenses: snapshot.recurringExpenses,
-        recurringIncome: snapshot.recurringIncome,
-        notifications: snapshot.notifications,
-        achievements: snapshot.achievementUnlocks,
-        monthlyExchangeRates: snapshot.monthlyExchangeRates,
-        debts: snapshot.debts ?? [],
-        debtPayments: snapshot.debtPayments ?? [],
-      };
+        const collectionMap: Record<UserCollectionName, { id: string }[]> = {
+          categories: snapshot.categories,
+          paymentMethods: snapshot.paymentMethods,
+          budgets: snapshot.budgets,
+          transactions: snapshot.transactions,
+          recurringExpenses: snapshot.recurringExpenses,
+          recurringIncome: snapshot.recurringIncome,
+          notifications: snapshot.notifications,
+          achievements: snapshot.achievementUnlocks,
+          monthlyExchangeRates: snapshot.monthlyExchangeRates,
+          debts: snapshot.debts ?? [],
+          debtPayments: snapshot.debtPayments ?? [],
+        };
 
-      const nextIdsRecord: Record<UserCollectionName, string[]> = {
-        categories: [],
-        paymentMethods: [],
-        budgets: [],
-        transactions: [],
-        recurringExpenses: [],
-        recurringIncome: [],
-        notifications: [],
-        achievements: [],
-        monthlyExchangeRates: [],
-        debts: [],
-        debtPayments: [],
-      };
+        const nextIdsRecord = emptyIdsMap();
+        const writtenCollections: UserCollectionName[] = [];
+        const canDiffDelete = this.syncedUid === uid;
 
-      const canDiffDelete = this.syncedUid === uid;
+        for (const name of USER_COLLECTIONS) {
+          const items = collectionMap[name];
+          const wasFailedLoad = this.failedLoadCollections.has(name);
 
-      for (const name of USER_COLLECTIONS) {
-        const currentIds = new Set<string>();
-        for (const item of collectionMap[name]) {
-          const docId = docIdFor(name, item.id);
-          currentIds.add(docId);
-          nextIdsRecord[name].push(docId);
-          ops.push({
-            kind: "set",
-            ref: doc(services.db, name, docId),
-            data: stripUndefined({ ...item, userId: uid }) as unknown as Record<string, unknown>,
-          });
-        }
+          // Never overwrite/diff-delete an unreadable collection with an empty slice
+          if (wasFailedLoad && items.length === 0) {
+            continue;
+          }
 
-        if (canDiffDelete) {
-          const prevIds = this.syncedIds.get(name);
-          if (prevIds) {
-            for (const oldId of prevIds) {
-              if (!currentIds.has(oldId)) {
-                ops.push({
-                  kind: "delete",
-                  ref: doc(services.db, name, oldId),
-                });
+          writtenCollections.push(name);
+          const currentIds = new Set<string>();
+          for (const item of items) {
+            const docId = docIdFor(name, item.id);
+            currentIds.add(docId);
+            nextIdsRecord[name].push(docId);
+            ops.push({
+              kind: "set",
+              ref: doc(services.db, name, docId),
+              data: stripUndefined({ ...item, userId: uid }) as unknown as Record<string, unknown>,
+            });
+          }
+
+          if (canDiffDelete && !wasFailedLoad) {
+            const prevIds = this.syncedIds.get(name);
+            if (prevIds) {
+              for (const oldId of prevIds) {
+                if (!currentIds.has(oldId)) {
+                  ops.push({
+                    kind: "delete",
+                    ref: doc(services.db, name, oldId),
+                  });
+                }
               }
             }
           }
         }
-      }
 
-      await commitChunked(services.db, ops);
-      this.recordSyncedIds(uid, nextIdsRecord);
-    } catch (err) {
-      console.error("Firestore save failed (local cache preserved):", err);
+        await commitChunked(services.db, ops);
+        this.syncedUid = uid;
+        for (const name of writtenCollections) {
+          this.syncedIds.set(name, new Set(nextIdsRecord[name]));
+          this.failedLoadCollections.delete(name);
+        }
+        this.lastSaveResult = { ok: true };
+        return this.lastSaveResult;
+      } catch (err) {
+        console.error("Firestore save failed (local cache preserved):", err);
+        this.lastSaveResult = {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+        return this.lastSaveResult;
+      }
+    };
+
+    const queued = this.saveChain.then(runFirestoreWrite, runFirestoreWrite);
+    this.saveChain = queued;
+    return queued;
+  }
+
+  async save(snapshot: WorkspaceSnapshot): Promise<void> {
+    await this.saveWithResult(snapshot);
+  }
+
+  async flush(snapshot?: WorkspaceSnapshot): Promise<{ ok: boolean; error?: string }> {
+    const settled = await this.saveChain;
+    if (
+      (!settled.ok || !this.lastSaveResult.ok) &&
+      snapshot &&
+      !snapshot.isDemoData &&
+      getFirebaseServices()?.auth.currentUser
+    ) {
+      return this.saveWithResult(snapshot);
     }
+    return settled;
   }
 
   /**

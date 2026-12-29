@@ -1,7 +1,12 @@
 import type { Currency, Language, MonthlyExchangeRate } from "@/types/models";
 import { round2 } from "@/lib/utils";
 
-export const DEFAULT_USD_TO_HNL = 26.45;
+export const DEFAULT_USD_TO_HNL = 26.97;
+
+export function round4(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 10000) / 10000;
+}
 
 export function getMonthKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, "0")}`;

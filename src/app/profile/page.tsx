@@ -65,6 +65,11 @@ export default function ProfilePage() {
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [guestSignOutOpen, setGuestSignOutOpen] = useState(false);
+  const [syncSignOutOpen, setSyncSignOutOpen] = useState(false);
+  const [syncSignOutError, setSyncSignOutError] = useState<string | null>(null);
+  const [syncSignOutWorking, setSyncSignOutWorking] = useState(false);
+
   useEffect(() => {
     if (!workspace) return;
     setDisplayName(workspace.user.displayName);
@@ -76,6 +81,31 @@ export default function ProfilePage() {
 
   const isGuest = workspace.user.authProvider === "guest";
   const firebaseReady = isFirebaseConfigured();
+
+  const handleSignOut = async () => {
+    if (isGuest) {
+      setGuestSignOutOpen(true);
+      return;
+    }
+    setSyncSignOutWorking(true);
+    const res = await logout();
+    setSyncSignOutWorking(false);
+    if (!res.ok) {
+      setSyncSignOutError(res.error ?? t("prof.signOutSyncFailed"));
+      setSyncSignOutOpen(true);
+    }
+  };
+
+  const handleRetryAndSignOut = async () => {
+    setSyncSignOutWorking(true);
+    const res = await logout();
+    setSyncSignOutWorking(false);
+    if (res.ok) {
+      setSyncSignOutOpen(false);
+    } else {
+      setSyncSignOutError(res.error ?? t("prof.signOutSyncFailed"));
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -398,7 +428,13 @@ export default function ProfilePage() {
         </div>
 
         <div className="mt-5 pt-5 border-t border-[var(--border)] flex flex-wrap gap-3">
-          <Button variant="outline" size="sm" tooltip={t("btip.signOut")} onClick={logout}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={syncSignOutWorking}
+            tooltip={t("btip.signOut")}
+            onClick={() => void handleSignOut()}
+          >
             <LogOut className="h-4 w-4" />
             {t("prof.signOut")}
           </Button>
@@ -622,6 +658,92 @@ export default function ProfilePage() {
               </div>
             </div>
           )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={guestSignOutOpen}
+        onClose={() => setGuestSignOutOpen(false)}
+        title={t("prof.guestSignOutTitle")}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--muted)] leading-relaxed">
+            {t("prof.guestSignOutDesc")}
+          </p>
+          <div className="flex flex-col gap-2">
+            <Button
+              variant="primary"
+              fullWidth
+              onClick={() => {
+                setGuestSignOutOpen(false);
+                setUpgradeOpen(true);
+              }}
+            >
+              {t("prof.saveMyData")}
+            </Button>
+            <Button
+              variant="danger"
+              fullWidth
+              onClick={() => {
+                setGuestSignOutOpen(false);
+                void logout({ force: true });
+              }}
+            >
+              {t("prof.signOutAnyway")}
+            </Button>
+            <Button
+              variant="secondary"
+              fullWidth
+              onClick={() => setGuestSignOutOpen(false)}
+            >
+              {t("common.cancel")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={syncSignOutOpen}
+        onClose={() => {
+          if (!syncSignOutWorking) setSyncSignOutOpen(false);
+        }}
+        title={t("prof.signOutSyncTitle")}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 text-xs font-medium text-amber-800 dark:text-amber-200 leading-relaxed break-words">
+            {syncSignOutError ?? t("prof.signOutSyncFailed")}
+          </div>
+          <div className="flex flex-col gap-2">
+            <Button
+              variant="primary"
+              fullWidth
+              disabled={syncSignOutWorking}
+              onClick={() => void handleRetryAndSignOut()}
+            >
+              {syncSignOutWorking ? t("prof.retryingSync") : t("prof.signOutRetryAndExit")}
+            </Button>
+            <Button
+              variant="danger"
+              fullWidth
+              disabled={syncSignOutWorking}
+              onClick={() => {
+                setSyncSignOutOpen(false);
+                void logout({ force: true });
+              }}
+            >
+              {t("prof.signOutAnyway")}
+            </Button>
+            <Button
+              variant="secondary"
+              fullWidth
+              disabled={syncSignOutWorking}
+              onClick={() => setSyncSignOutOpen(false)}
+            >
+              {t("common.cancel")}
+            </Button>
+          </div>
         </div>
       </Modal>
     </div>

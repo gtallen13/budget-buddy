@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import * as XLSX from "xlsx";
 import {
   applyQuickAllocate,
+  buildDraftBudgetFromPrevious,
   computeBudgetTotals,
   computeDailyPacing,
   detectOverspendingSuggestions,
@@ -15,8 +17,19 @@ import {
   DEFAULT_USD_TO_HNL,
 } from "../src/lib/engines/currency";
 import {
+  computeDeductionAmount,
+  computeIncomeBreakdown,
+  formatDeductionsNote,
+  getRecurringIncomeBreakdown,
+} from "../src/lib/engines/incomeDeductions";
+import {
+  excelSerialToIsoDate,
+  parseBchDailyWorkbook,
+} from "../src/lib/engines/bchExchangeRate";
+import {
   TRANSLATIONS,
   translateCategoryName,
+  translateDeductionPresetName,
   translatePaymentMethodName,
   translateBudgetStatus,
   translateHealthLevel,
@@ -42,6 +55,7 @@ import {
   dedupeById,
   docIdForCollection,
   rekeyWorkspaceUserId,
+  shouldCreateFreshWorkspaceOnLoad,
   stripUndefined,
 } from "../src/lib/storage/firebaseRepository";
 import {
@@ -812,6 +826,134 @@ test("Income-first setup wizard saves templates, applies current month cleanly, 
   assert.equal(templatesOnly.transactions.length, 0);
   const budgetTemplatesOnly = templatesOnly.budgets.find((b) => b.year === year && b.month === month)!;
   assert.equal(budgetTemplatesOnly.status, "draft");
+});
+
+test("Payroll deductions compute percentage/fixed items, cap net at zero, and flow into setup & drafts", () => {
+  assert.equal(computeDeductionAmount(35000, { mode: "percentage", value: 2 }), 700);
+  assert.equal(computeDeductionAmount(35000, { mode: "fixed", value: 500 }), 500);
+
+  const mixed = computeIncomeBreakdown(35000, [
+    { id: "d1", name: "Health Insurance", mode: "percentage", value: 2 },
+    { id: "d2", name: "IHSS", mode: "fixed", value: 500 },
+  ]);
+  assert.equal(mixed.totalDeductions, 1200);
+  assert.equal(mixed.netAmount, 33800);
+  assert.equal(mixed.exceedsGross, false);
+
+  const overGross = computeIncomeBreakdown(35000, [
+    { id: "d1", name: "Tax", mode: "percentage", value: 50 },
+    { id: "d2", name: "Loan", mode: "fixed", value: 25000 },
+  ]);
+  assert.equal(overGross.netAmount, 0);
+  assert.equal(overGross.exceedsGross, true);
+
+  const legacy = getRecurringIncomeBreakdown({ expectedAmount: 12000 });
+  assert.equal(legacy.grossAmount, 12000);
+  assert.equal(legacy.netAmount, 12000);
+  assert.equal(legacy.totalDeductions, 0);
+
+  assert.equal(translateDeductionPresetName("Health Insurance", "es"), "Seguro Médico");
+  assert.equal(translateDeductionPresetName("Health Insurance", "en"), "Health Insurance");
+
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const fresh = createFreshGuestWorkspace({
+    displayName: "Guest",
+    baseCurrency: "HNL",
+    onboardingCompleted: false,
+  });
+  const withDeductions = applyInitialSetupToWorkspace({
+    ws: fresh,
+    displayName: "Gabriel",
+    baseCurrency: "HNL",
+    recurringIncomeItems: [
+      {
+        sourceName: "Salary",
+        expectedAmount: 33800,
+        grossAmount: 35000,
+        deductions: [
+          { id: "d1", name: "Health Insurance", mode: "percentage", value: 2 },
+          { id: "d2", name: "IHSS", mode: "fixed", value: 500 },
+        ],
+        currency: "HNL",
+      },
+    ],
+    recurringExpenseItems: [],
+    applyToCurrentMonth: true,
+    year,
+    month,
+    lang: "en",
+  });
+
+  const savedRec = withDeductions.recurringIncome[0]!;
+  assert.equal(savedRec.expectedAmount, 33800);
+  assert.equal(savedRec.grossAmount, 35000);
+  assert.equal(savedRec.deductions?.length, 2);
+
+  const incomeTx = withDeductions.transactions.find((t) => t.type === "income")!;
+  assert.equal(incomeTx.amountOriginal, 33800);
+  assert.equal(incomeTx.notes, formatDeductionsNote(mixed, "HNL", "en"));
+  const appliedBudget = withDeductions.budgets.find((b) => b.year === year && b.month === month)!;
+  assert.equal(appliedBudget.totalIncome, 33800);
+
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const nextYear = month === 12 ? year + 1 : year;
+  const draftRes = buildDraftBudgetFromPrevious({
+    userId: withDeductions.user.id,
+    year: nextYear,
+    month: nextMonth,
+    previousBudget: appliedBudget,
+    categories: withDeductions.categories,
+    recurringExpenses: [],
+    recurringIncome: withDeductions.recurringIncome,
+    baseCurrency: "HNL",
+    usdToHnl: DEFAULT_USD_TO_HNL,
+    lang: "en",
+  });
+  const draftIncomeTx = draftRes.generatedTransactions.find((t) => t.type === "income")!;
+  assert.equal(draftIncomeTx.amountOriginal, 33800);
+  assert.ok(draftIncomeTx.notes && draftIncomeTx.notes.includes("Pre-tax"));
+});
+
+test("BCH daily workbook parser extracts rates, skips non-daily rows, and filters by month", () => {
+  assert.equal(excelSerialToIsoDate(46385), "2026-12-29");
+
+  const rows: unknown[][] = [
+    ["Banco Central de Honduras"],
+    ["Fecha", "Compra 1/", "Venta"],
+    [46356, 26.71, 26.84], // 2026-11-30
+    ["Noviembre 2/", 26.65, 26.78],
+    [46384, 26.8305, 26.9647], // 2026-12-28
+    [46385, 26.8346, 26.9688], // 2026-12-29
+    ["Fuente: BCH"],
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  XLSX.utils.book_append_sheet(wb, ws, "Tipo de Cambio Diario");
+  const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+
+  const latest = parseBchDailyWorkbook(buf)!;
+  assert.equal(latest.rateDate, "2026-12-29");
+  assert.equal(latest.buyRate, 26.8346);
+  assert.equal(latest.sellRate, 26.9688);
+  assert.equal(latest.matchedRequestedMonth, false);
+
+  const nov = parseBchDailyWorkbook(buf, 2026, 11)!;
+  assert.equal(nov.rateDate, "2026-11-30");
+  assert.equal(nov.buyRate, 26.71);
+  assert.equal(nov.sellRate, 26.84);
+  assert.equal(nov.matchedRequestedMonth, true);
+
+  const fallback = parseBchDailyWorkbook(buf, 2027, 1)!;
+  assert.equal(fallback.rateDate, "2026-12-29");
+  assert.equal(fallback.matchedRequestedMonth, false);
+});
+
+test("Cloud load fresh-workspace guard only permits creation on not_found", () => {
+  assert.equal(shouldCreateFreshWorkspaceOnLoad("not_found"), true);
+  assert.equal(shouldCreateFreshWorkspaceOnLoad("error"), false);
+  assert.equal(shouldCreateFreshWorkspaceOnLoad("found"), false);
 });
 
 console.log("\nAll Budget Buddy V1 engine checks passed!");

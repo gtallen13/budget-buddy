@@ -7,6 +7,8 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Plus,
   Repeat,
   Trash2,
@@ -30,6 +32,12 @@ import {
   formatMonthLabel,
   getExchangeRateForMonth,
 } from "@/lib/engines/currency";
+import { computeIncomeBreakdown } from "@/lib/engines/incomeDeductions";
+import {
+  IncomeDeductionsEditor,
+  deductionDraftsToModels,
+  type DeductionDraft,
+} from "@/components/income/IncomeDeductionsEditor";
 import { cn, generateId, round2 } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -42,6 +50,8 @@ interface IncomeRow {
   sourceName: string;
   amountText: string;
   currency: Currency;
+  deductions: DeductionDraft[];
+  showDeductions: boolean;
 }
 
 interface ExpenseRow {
@@ -89,6 +99,8 @@ export function FirstRunSetupWizard() {
       sourceName: translateIncomePresetName("Salary", language),
       amountText: "",
       currency: initialCurrency,
+      deductions: [],
+      showDeductions: false,
     },
   ]);
 
@@ -104,13 +116,31 @@ export function FirstRunSetupWizard() {
   );
   const monthLabel = formatMonthLabel(activeYear, activeMonth, language);
 
-  const validIncome = incomeRows
-    .map((r) => ({
-      sourceName: r.sourceName.trim(),
-      expectedAmount: Number(r.amountText),
-      currency: r.currency,
-    }))
-    .filter((r) => r.sourceName.length > 0 && Number.isFinite(r.expectedAmount) && r.expectedAmount > 0);
+  const validIncomeEntries = incomeRows
+    .map((r) => {
+      const grossNum = Number(r.amountText);
+      const cleanDeductions = deductionDraftsToModels(r.deductions);
+      const breakdown = computeIncomeBreakdown(grossNum, cleanDeductions);
+      return {
+        sourceName: r.sourceName.trim(),
+        expectedAmount: breakdown.netAmount,
+        grossAmount: cleanDeductions.length > 0 ? round2(grossNum) : undefined,
+        deductions: cleanDeductions.length > 0 ? cleanDeductions : undefined,
+        currency: r.currency,
+        breakdown,
+      };
+    })
+    .filter((r) => r.sourceName.length > 0 && Number.isFinite(r.breakdown.grossAmount) && r.breakdown.grossAmount > 0);
+
+  const validIncome = validIncomeEntries.map(
+    ({ sourceName, expectedAmount, grossAmount, deductions, currency }) => ({
+      sourceName,
+      expectedAmount,
+      ...(grossAmount !== undefined ? { grossAmount } : {}),
+      ...(deductions !== undefined ? { deductions } : {}),
+      currency,
+    })
+  );
 
   const validExpenses = expenseRows
     .map((r) => ({
@@ -123,8 +153,20 @@ export function FirstRunSetupWizard() {
     .filter((r) => r.name.length > 0 && Number.isFinite(r.expectedAmount) && r.expectedAmount > 0);
 
   const totalIncomeBase = round2(
-    validIncome.reduce(
-      (sum, r) => sum + convertCurrency(r.expectedAmount, r.currency, baseCurrency, activeRate),
+    validIncomeEntries.reduce(
+      (sum, r) => sum + convertCurrency(r.breakdown.netAmount, r.currency, baseCurrency, activeRate),
+      0
+    )
+  );
+  const totalGrossIncomeBase = round2(
+    validIncomeEntries.reduce(
+      (sum, r) => sum + convertCurrency(r.breakdown.grossAmount, r.currency, baseCurrency, activeRate),
+      0
+    )
+  );
+  const totalDeductionsBase = round2(
+    validIncomeEntries.reduce(
+      (sum, r) => sum + convertCurrency(r.breakdown.totalDeductions, r.currency, baseCurrency, activeRate),
       0
     )
   );
@@ -156,6 +198,8 @@ export function FirstRunSetupWizard() {
           sourceName: localized,
           amountText: "",
           currency: baseCurrency,
+          deductions: [],
+          showDeductions: false,
         },
       ]);
     }
@@ -169,6 +213,8 @@ export function FirstRunSetupWizard() {
         sourceName: "",
         amountText: "",
         currency: baseCurrency,
+        deductions: [],
+        showDeductions: false,
       },
     ]);
   };
@@ -400,61 +446,102 @@ export function FirstRunSetupWizard() {
 
             {/* Editable Income Rows */}
             <div className="space-y-2.5">
-              {incomeRows.map((row) => (
-                <div
-                  key={row.rowId}
-                  className="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 p-3 space-y-2"
-                >
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      placeholder={t("setup.sourceNamePlaceholder")}
-                      value={row.sourceName}
-                      onChange={(e) => updateIncomeRow(row.rowId, { sourceName: e.target.value })}
-                      className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm text-[var(--text)] focus:border-[#10B981] focus:outline-none"
-                    />
-                    <Tooltip text={t("setup.removeRow")}>
-                      <button
-                        type="button"
-                        onClick={() => removeIncomeRow(row.rowId)}
-                        aria-label={t("setup.removeRow")}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-red-50 hover:text-[#EF4444] dark:hover:bg-red-500/15 cursor-pointer"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </Tooltip>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--card)] p-0.5 shrink-0">
-                      {(["HNL", "USD"] as Currency[]).map((cur) => (
+              {incomeRows.map((row) => {
+                const grossNum = Number(row.amountText);
+                const safeGross = Number.isFinite(grossNum) && grossNum > 0 ? grossNum : 0;
+                const cleanRowDeds = deductionDraftsToModels(row.deductions);
+                const rowBreakdown = computeIncomeBreakdown(safeGross, cleanRowDeds);
+                const hasRowDeds = cleanRowDeds.length > 0;
+                return (
+                  <div
+                    key={row.rowId}
+                    className="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 p-3 space-y-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder={t("setup.sourceNamePlaceholder")}
+                        value={row.sourceName}
+                        onChange={(e) => updateIncomeRow(row.rowId, { sourceName: e.target.value })}
+                        className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm text-[var(--text)] focus:border-[#10B981] focus:outline-none"
+                      />
+                      <Tooltip text={t("setup.removeRow")}>
                         <button
-                          key={cur}
                           type="button"
-                          onClick={() => updateIncomeRow(row.rowId, { currency: cur })}
-                          className={cn(
-                            "rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer",
-                            row.currency === cur
-                              ? "bg-[#10B981] text-white"
-                              : "text-[var(--muted)] hover:text-[var(--text)]"
-                          )}
+                          onClick={() => removeIncomeRow(row.rowId)}
+                          aria-label={t("setup.removeRow")}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-red-50 hover:text-[#EF4444] dark:hover:bg-red-500/15 cursor-pointer"
                         >
-                          {cur}
+                          <Trash2 className="h-4 w-4" />
                         </button>
-                      ))}
+                      </Tooltip>
                     </div>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      step="any"
-                      placeholder="0.00"
-                      value={row.amountText}
-                      onChange={(e) => updateIncomeRow(row.rowId, { amountText: e.target.value })}
-                      className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-right text-sm font-semibold text-[var(--text)] tabular-nums focus:border-[#10B981] focus:outline-none"
-                    />
+                    <div className="flex items-center gap-2">
+                      <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--card)] p-0.5 shrink-0">
+                        {(["HNL", "USD"] as Currency[]).map((cur) => (
+                          <button
+                            key={cur}
+                            type="button"
+                            onClick={() => updateIncomeRow(row.rowId, { currency: cur })}
+                            className={cn(
+                              "rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer",
+                              row.currency === cur
+                                ? "bg-[#10B981] text-white"
+                                : "text-[var(--muted)] hover:text-[var(--text)]"
+                            )}
+                          >
+                            {cur}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        placeholder="0.00"
+                        value={row.amountText}
+                        onChange={(e) => updateIncomeRow(row.rowId, { amountText: e.target.value })}
+                        className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-right text-sm font-semibold text-[var(--text)] tabular-nums focus:border-[#10B981] focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Optional Payroll Deductions Toggle */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateIncomeRow(row.rowId, { showDeductions: !row.showDeductions })
+                      }
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-[11px] font-semibold text-[#6D28D9] dark:text-purple-300 hover:bg-purple-50/70 dark:hover:bg-purple-500/10 transition-colors cursor-pointer"
+                    >
+                      <span className="truncate tabular-nums">
+                        {hasRowDeds
+                          ? `${t("ded.toggleSummary", {
+                              count: cleanRowDeds.length,
+                              deductions: formatCurrency(rowBreakdown.totalDeductions, row.currency),
+                              net: formatCurrency(rowBreakdown.netAmount, row.currency),
+                            })} · ${t("ded.edit")}`
+                          : `+ ${t("ded.toggleAdd")}`}
+                      </span>
+                      {row.showDeductions ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                    </button>
+
+                    {row.showDeductions && (
+                      <IncomeDeductionsEditor
+                        compact
+                        grossAmount={safeGross}
+                        currency={row.currency}
+                        drafts={row.deductions}
+                        onChange={(next) => updateIncomeRow(row.rowId, { deductions: next })}
+                      />
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               <Button
                 type="button"
@@ -469,13 +556,23 @@ export function FirstRunSetupWizard() {
             </div>
 
             {/* Live Income Total */}
-            <div className="flex items-center justify-between gap-3 rounded-2xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/30 px-4 py-3">
-              <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
-                {t("setup.totalMonthlyIncome")}
-              </span>
-              <span className="font-display text-lg font-bold text-[#10B981] tabular-nums whitespace-nowrap shrink-0">
-                {formatCurrency(totalIncomeBase, baseCurrency)}
-              </span>
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/30 px-4 py-3 space-y-1">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+                  {t("setup.totalMonthlyIncome")}
+                </span>
+                <span className="font-display text-lg font-bold text-[#10B981] tabular-nums whitespace-nowrap shrink-0">
+                  {formatCurrency(totalIncomeBase, baseCurrency)}
+                </span>
+              </div>
+              {totalDeductionsBase > 0 && (
+                <p className="text-[11px] font-medium text-emerald-900/80 dark:text-emerald-200/80 tabular-nums">
+                  {t("setup.totalGrossDedLine", {
+                    gross: formatCurrency(totalGrossIncomeBase, baseCurrency),
+                    deductions: formatCurrency(totalDeductionsBase, baseCurrency),
+                  })}
+                </p>
+              )}
             </div>
 
             <p className="text-[11px] text-[var(--muted)] leading-relaxed">
@@ -735,16 +832,35 @@ export function FirstRunSetupWizard() {
                     {formatCurrency(totalIncomeBase, baseCurrency)}
                   </span>
                 </div>
-                {validIncome.length === 0 ? (
+                {validIncomeEntries.length === 0 ? (
                   <p className="text-xs text-[var(--muted)]">{t("setup.noneAdded")}</p>
                 ) : (
-                  <div className="space-y-1">
-                    {validIncome.map((item, idx) => (
-                      <div key={idx} className="flex justify-between text-xs">
-                        <span className="text-[var(--text)] truncate">{item.sourceName}</span>
-                        <span className="font-semibold tabular-nums text-[var(--text)]">
-                          {formatCurrency(item.expectedAmount, item.currency)}
-                        </span>
+                  <div className="space-y-2">
+                    {validIncomeEntries.map((item, idx) => (
+                      <div key={idx} className="space-y-0.5">
+                        <div className="flex justify-between text-xs gap-2">
+                          <span className="text-[var(--text)] truncate">{item.sourceName}</span>
+                          <span className="font-semibold tabular-nums text-[var(--text)] shrink-0">
+                            {formatCurrency(item.breakdown.netAmount, item.currency)}
+                            {item.breakdown.items.length > 0 && (
+                              <span className="ml-1 text-[10px] font-medium text-[var(--muted)]">
+                                ({t("ri.netTag")})
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        {item.breakdown.items.length > 0 && (
+                          <p className="text-[11px] text-[var(--muted)] tabular-nums">
+                            {t("ri.deductionSummaryLine", {
+                              gross: formatCurrency(item.breakdown.grossAmount, item.currency),
+                              deductions: formatCurrency(
+                                item.breakdown.totalDeductions,
+                                item.currency
+                              ),
+                              count: item.breakdown.items.length,
+                            })}
+                          </p>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -789,22 +905,79 @@ export function FirstRunSetupWizard() {
             </div>
 
             {hasAnyItems && (
-              <label className="flex items-start gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={applyToCurrentMonth}
-                  onChange={(e) => setApplyToCurrentMonth(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#6D28D9] cursor-pointer"
-                />
-                <span className="min-w-0">
-                  <span className="block text-sm font-semibold text-[var(--text)]">
-                    {t("setup.applyLabel", { month: monthLabel })}
-                  </span>
-                  <span className="block mt-0.5 text-xs text-[var(--muted)] leading-relaxed">
-                    {t("setup.applyHint")}
-                  </span>
-                </span>
-              </label>
+              <div className="space-y-2.5">
+                <p
+                  id="setup-start-month-question"
+                  className="text-sm font-semibold text-[var(--text)]"
+                >
+                  {t("setup.startMonthQuestion", { month: monthLabel })}
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="setup-start-month-question"
+                  className="space-y-2"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={applyToCurrentMonth}
+                    onClick={() => setApplyToCurrentMonth(true)}
+                    className={`w-full flex items-start gap-3 rounded-2xl border-2 p-3.5 text-left transition-colors cursor-pointer ${
+                      applyToCurrentMonth
+                        ? "border-[#10B981] bg-emerald-50/70 dark:bg-emerald-500/10"
+                        : "border-[var(--border)] bg-[var(--card)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                        applyToCurrentMonth ? "border-[#10B981]" : "border-[var(--muted)]"
+                      }`}
+                    >
+                      {applyToCurrentMonth && (
+                        <span className="h-2 w-2 rounded-full bg-[#10B981]" />
+                      )}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-[var(--text)]">
+                        {t("setup.startMonthYesTitle", { month: monthLabel })}
+                      </span>
+                      <span className="block mt-0.5 text-xs text-[var(--muted)] leading-relaxed">
+                        {t("setup.startMonthYesDesc", { month: monthLabel })}
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!applyToCurrentMonth}
+                    onClick={() => setApplyToCurrentMonth(false)}
+                    className={`w-full flex items-start gap-3 rounded-2xl border-2 p-3.5 text-left transition-colors cursor-pointer ${
+                      !applyToCurrentMonth
+                        ? "border-[#6D28D9] bg-purple-50/70 dark:bg-purple-500/10"
+                        : "border-[var(--border)] bg-[var(--card)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                        !applyToCurrentMonth ? "border-[#6D28D9]" : "border-[var(--muted)]"
+                      }`}
+                    >
+                      {!applyToCurrentMonth && (
+                        <span className="h-2 w-2 rounded-full bg-[#6D28D9]" />
+                      )}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-[var(--text)]">
+                        {t("setup.startMonthNoTitle")}
+                      </span>
+                      <span className="block mt-0.5 text-xs text-[var(--muted)] leading-relaxed">
+                        {t("setup.startMonthNoDesc", { month: monthLabel })}
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </div>
             )}
 
             <div className="flex items-center gap-2.5">
@@ -819,7 +992,9 @@ export function FirstRunSetupWizard() {
                 disabled={saving}
                 onClick={handleFinish}
               >
-                {t("setup.finishCta")}
+                {hasAnyItems && applyToCurrentMonth
+                  ? t("setup.finishStartMonth", { month: monthLabel })
+                  : t("setup.finishSaveOnly")}
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </div>
