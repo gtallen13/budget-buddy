@@ -102,6 +102,8 @@ export default function BudgetPage() {
   const [wizConfirmOverwrite, setWizConfirmOverwrite] = useState<{
     activateImmediately: boolean;
   } | null>(null);
+  const [wizSaving, setWizSaving] = useState(false);
+  const [wizError, setWizError] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -168,8 +170,10 @@ export default function BudgetPage() {
   const suggestions = detectOverspendingSuggestions(activeBudget, totals, workspace.categories);
 
   const editAllocatedSum = round2(draftAllocs.reduce((a, b) => a + Math.max(0, b.currentAmount), 0));
-  const editRemaining = round2(Math.max(0, totals.totalIncome - editAllocatedSum));
-  const editOverBy = round2(Math.max(0, editAllocatedSum - totals.totalIncome));
+  const editDiff = round2(editAllocatedSum - totals.totalIncome);
+  const editFullyAllocated = totals.totalIncome > 0 && Math.abs(editDiff) < 0.01;
+  const editOverBy = totals.totalIncome > 0 && editDiff >= 0.01 ? editDiff : 0;
+  const editRemaining = totals.totalIncome > 0 && editDiff <= -0.01 ? round2(-editDiff) : 0;
   const editAllocPct =
     totals.totalIncome > 0 ? Math.min(100, (editAllocatedSum / totals.totalIncome) * 100) : 0;
 
@@ -381,30 +385,51 @@ export default function BudgetPage() {
     setWizOpenCalcCatId(null);
     setWizCalcExprMap({});
     setWizConfirmOverwrite(null);
+    setWizSaving(false);
+    setWizError(null);
     setWizardStep(1);
     setWizardOpen(true);
   };
 
   const commitWizardBudget = async (activateImmediately: boolean, overwriteExisting: boolean) => {
-    await createMonthBudget({
-      year: wizYear,
-      month: wizMonth,
-      importPrevious: wizImportPrev,
-      selectedIncomeIds: wizIncomeIds,
-      selectedExpenseIds: wizExpenseIds,
-      customAllocations: wizAllocs,
-      activateImmediately,
-      plannedOnly: true,
-      overwriteExisting,
-    });
-    const label = formatMonthLabel(wizYear, wizMonth, language);
-    setWizConfirmOverwrite(null);
-    setWizardOpen(false);
-    showSavedToast(
-      overwriteExisting
-        ? t("bud.wizOverwrittenToast", { month: label })
-        : t("bud.wizCreatedToast", { month: label })
-    );
+    if (wizSaving) return;
+    setWizSaving(true);
+    setWizError(null);
+    try {
+      const sanitizedAllocs: BudgetAllocation[] = wizAllocs.map((a) => {
+        const safeAmt = round2(Math.max(0, Number(a.currentAmount) || 0));
+        return {
+          ...a,
+          currentAmount: safeAmt,
+          plannedAmount: safeAmt,
+          adjustmentHistory: Array.isArray(a.adjustmentHistory) ? a.adjustmentHistory : [],
+        };
+      });
+      await createMonthBudget({
+        year: wizYear,
+        month: wizMonth,
+        importPrevious: wizImportPrev,
+        selectedIncomeIds: wizIncomeIds,
+        selectedExpenseIds: wizExpenseIds,
+        customAllocations: sanitizedAllocs,
+        activateImmediately,
+        plannedOnly: true,
+        overwriteExisting,
+      });
+      const label = formatMonthLabel(wizYear, wizMonth, language);
+      setWizConfirmOverwrite(null);
+      setWizardOpen(false);
+      showSavedToast(
+        overwriteExisting
+          ? t("bud.wizOverwrittenToast", { month: label })
+          : t("bud.wizCreatedToast", { month: label })
+      );
+    } catch (err) {
+      console.error("Failed to save monthly budget:", err);
+      setWizError(t("bud.wizSaveError"));
+    } finally {
+      setWizSaving(false);
+    }
   };
 
   const wizExpectedIncome = round2(
@@ -418,6 +443,10 @@ export default function BudgetPage() {
   const wizAllocatedSum = round2(wizAllocs.reduce((a, b) => a + Math.max(0, b.currentAmount), 0));
   const wizEffectiveIncome =
     wizExpectedIncome > 0 ? wizExpectedIncome : wizImportPrev ? wizPrevBudget?.totalIncome ?? 0 : 0;
+  const wizDiff = round2(wizAllocatedSum - wizEffectiveIncome);
+  const wizFullyAllocated = wizEffectiveIncome > 0 && Math.abs(wizDiff) < 0.01;
+  const wizOverBy = wizEffectiveIncome > 0 && wizDiff >= 0.01 ? wizDiff : 0;
+  const wizRemaining = wizEffectiveIncome > 0 && wizDiff <= -0.01 ? round2(-wizDiff) : 0;
 
   const historyCatAlloc = historyModalCatId
     ? activeBudget?.allocations.find((a) => a.categoryId === historyModalCatId)
@@ -716,7 +745,7 @@ export default function BudgetPage() {
                                         })}
                               </p>
                             </div>
-                            {allocObj && allocObj.adjustmentHistory.length > 0 && (
+                            {allocObj && (allocObj.adjustmentHistory ?? []).length > 0 && (
                               <Tooltip text={t("btip.viewHistory")}>
                                 <button
                                   type="button"
@@ -992,10 +1021,18 @@ export default function BudgetPage() {
                     <span
                       className={cn(
                         "font-display font-bold tabular-nums",
-                        editOverBy > 0 ? "text-[#EF4444]" : "text-[#6D28D9] dark:text-purple-300"
+                        editOverBy > 0
+                          ? "text-[#EF4444]"
+                          : editFullyAllocated
+                            ? "text-[#10B981]"
+                            : "text-[#6D28D9] dark:text-purple-300"
                       )}
                     >
-                      {formatCurrency(editOverBy > 0 ? editOverBy : editRemaining, baseCurrency)}
+                      {editOverBy > 0
+                        ? formatCurrency(editOverBy, baseCurrency, {
+                            showDecimals: editOverBy < 1 || editOverBy % 1 !== 0,
+                          })
+                        : formatCurrency(editRemaining, baseCurrency)}
                     </span>
                   </div>
                 </div>
@@ -1008,6 +1045,12 @@ export default function BudgetPage() {
                     style={{ width: `${editAllocPct}%` }}
                   />
                 </div>
+                {editFullyAllocated && (
+                  <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981]">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    {t("bud.fullyAllocated")}
+                  </p>
+                )}
               </div>
 
               <Button fullWidth size="lg" tooltip={t("btip.saveBudget")} onClick={handleSaveAllocations}>
@@ -1108,11 +1151,70 @@ export default function BudgetPage() {
 
       <Modal
         open={wizardOpen}
-        onClose={() => setWizardOpen(false)}
-        title={t("bud.wizTitle", { step: wizardStep })}
+        onClose={() => {
+          if (wizSaving) return;
+          if (wizConfirmOverwrite) {
+            setWizConfirmOverwrite(null);
+            setWizError(null);
+            return;
+          }
+          setWizardOpen(false);
+        }}
+        title={wizConfirmOverwrite ? t("bud.wizOverwriteTitle") : t("bud.wizTitle", { step: wizardStep })}
         subtitle={formatMonthLabel(wizYear, wizMonth, language)}
-        size="lg"
+        size={wizConfirmOverwrite ? "sm" : "lg"}
       >
+        {wizConfirmOverwrite ? (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-2xl border border-amber-300/80 dark:border-amber-500/35 bg-amber-50/80 dark:bg-amber-500/10 p-4">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <div className="space-y-1.5 text-sm">
+                <p className="font-semibold text-[var(--text)] leading-snug">
+                  {t("bud.wizOverwriteBody", {
+                    month: formatMonthLabel(wizYear, wizMonth, language),
+                    status: wizExistingBudget
+                      ? translateBudgetStatus(wizExistingBudget.status, language)
+                      : "",
+                  })}
+                </p>
+                <p className="text-xs text-[var(--muted)] leading-relaxed">
+                  {t("bud.wizOverwriteKeepTxHint")}
+                </p>
+              </div>
+            </div>
+
+            {wizError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300"
+              >
+                {wizError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+              <Button
+                variant="secondary"
+                disabled={wizSaving}
+                onClick={() => {
+                  setWizConfirmOverwrite(null);
+                  setWizError(null);
+                }}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="danger"
+                disabled={wizSaving}
+                onClick={async () => {
+                  await commitWizardBudget(wizConfirmOverwrite.activateImmediately, true);
+                }}
+              >
+                {t("bud.wizOverwriteConfirmBtn")}
+              </Button>
+            </div>
+          </div>
+        ) : (
         <div className="space-y-5">
           <div className="flex gap-1.5">
             {[1, 2, 3, 4, 5].map((n) => (
@@ -1381,7 +1483,7 @@ export default function BudgetPage() {
                                 </span>
                                 {item.rank === 1 && (
                                   <Badge variant="green" className="text-[10px] py-0 px-1.5">
-                                    {t("debt.focusBadge")}
+                                    {t("debt.focusBadge", { rank: item.rank })}
                                   </Badge>
                                 )}
                               </div>
@@ -1435,29 +1537,27 @@ export default function BudgetPage() {
                       amount: formatCurrency(wizEffectiveIncome, baseCurrency),
                     })}
                   </p>
-                  <p
-                    className={cn(
-                      "text-xs font-semibold tabular-nums",
-                      wizAllocatedSum > wizEffectiveIncome && wizEffectiveIncome > 0
-                        ? "text-[#EF4444]"
-                        : "text-[#6D28D9] dark:text-purple-300"
-                    )}
-                  >
-                    {wizAllocatedSum > wizEffectiveIncome && wizEffectiveIncome > 0
-                      ? t("bud.overBy", {
-                          amount: formatCurrency(
-                            round2(wizAllocatedSum - wizEffectiveIncome),
-                            baseCurrency
-                          ),
-                        })
-                      : t("bud.wizAllocatedSummary", {
-                          allocated: formatCurrency(wizAllocatedSum, baseCurrency),
-                          remaining: formatCurrency(
-                            round2(Math.max(0, wizEffectiveIncome - wizAllocatedSum)),
-                            baseCurrency
-                          ),
-                        })}
-                  </p>
+                  {wizOverBy > 0 ? (
+                    <p className="text-xs font-semibold text-[#EF4444] tabular-nums">
+                      {t("bud.overBy", {
+                        amount: formatCurrency(wizOverBy, baseCurrency, {
+                          showDecimals: wizOverBy < 1 || wizOverBy % 1 !== 0,
+                        }),
+                      })}
+                    </p>
+                  ) : wizFullyAllocated ? (
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981]">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      {t("bud.fullyAllocated")}
+                    </p>
+                  ) : (
+                    <p className="text-xs font-semibold text-[#6D28D9] dark:text-purple-300 tabular-nums">
+                      {t("bud.wizAllocatedSummary", {
+                        allocated: formatCurrency(wizAllocatedSum, baseCurrency),
+                        remaining: formatCurrency(wizRemaining, baseCurrency),
+                      })}
+                    </p>
+                  )}
                 </div>
                 <div className="flex gap-1.5">
                   <Button
@@ -1673,15 +1773,64 @@ export default function BudgetPage() {
                     {formatCurrency(wizAllocatedSum, baseCurrency)}
                   </p>
                 </div>
-                <div className="rounded-2xl bg-[var(--surface-subtle)] p-3 min-w-0">
-                  <p className="text-[11px] text-[var(--muted)] break-words">
-                    {t("common.unallocated")}
+                <div
+                  className={cn(
+                    "rounded-2xl p-3 min-w-0",
+                    wizOverBy > 0
+                      ? "bg-red-50 dark:bg-red-500/10"
+                      : wizFullyAllocated
+                        ? "bg-emerald-50 dark:bg-emerald-500/10"
+                        : "bg-[var(--surface-subtle)]"
+                  )}
+                >
+                  <p
+                    className={cn(
+                      "text-[11px] break-words",
+                      wizOverBy > 0
+                        ? "text-red-700 dark:text-red-300"
+                        : wizFullyAllocated
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : "text-[var(--muted)]"
+                    )}
+                  >
+                    {wizOverBy > 0 ? t("bud.overAllocated") : t("common.unallocated")}
                   </p>
-                  <p className="font-display text-sm font-bold text-[var(--text)] tabular-nums mt-0.5 break-words">
-                    {formatCurrency(Math.max(0, wizEffectiveIncome - wizAllocatedSum), baseCurrency)}
+                  <p
+                    className={cn(
+                      "font-display text-sm font-bold tabular-nums mt-0.5 break-words",
+                      wizOverBy > 0
+                        ? "text-[#EF4444]"
+                        : wizFullyAllocated
+                          ? "text-[#10B981]"
+                          : "text-[var(--text)]"
+                    )}
+                  >
+                    {wizOverBy > 0
+                      ? formatCurrency(wizOverBy, baseCurrency, {
+                          showDecimals: wizOverBy < 1 || wizOverBy % 1 !== 0,
+                        })
+                      : formatCurrency(wizRemaining, baseCurrency)}
                   </p>
                 </div>
               </div>
+              {wizFullyAllocated && (
+                <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{t("bud.fullyAllocated")}</span>
+                </div>
+              )}
+              {wizOverBy > 0 && (
+                <div className="flex items-center justify-center gap-1.5 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-300 tabular-nums">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>
+                    {t("bud.overBy", {
+                      amount: formatCurrency(wizOverBy, baseCurrency, {
+                        showDecimals: wizOverBy < 1 || wizOverBy % 1 !== 0,
+                      }),
+                    })}
+                  </span>
+                </div>
+              )}
               {wizSnowballTotal > 0 && (
                 <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
                   <Snowflake className="h-3.5 w-3.5" />
@@ -1690,6 +1839,14 @@ export default function BudgetPage() {
                       amount: formatCurrency(wizSnowballTotal, baseCurrency),
                     })}
                   </span>
+                </div>
+              )}
+              {wizError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300"
+                >
+                  {wizError}
                 </div>
               )}
               <p className="text-xs text-[var(--muted)] text-center break-words leading-relaxed">
@@ -1701,6 +1858,7 @@ export default function BudgetPage() {
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[var(--border)]">
             <Button
               variant="secondary"
+              disabled={wizSaving}
               onClick={() =>
                 wizardStep > 1 ? setWizardStep((s) => s - 1) : setWizardOpen(false)
               }
@@ -1723,8 +1881,10 @@ export default function BudgetPage() {
               <div className="flex gap-2">
                 <Button
                   variant="outline"
+                  disabled={wizSaving}
                   onClick={async () => {
                     if (wizExistingBudget) {
+                      setWizError(null);
                       setWizConfirmOverwrite({ activateImmediately: false });
                       return;
                     }
@@ -1735,8 +1895,10 @@ export default function BudgetPage() {
                 </Button>
                 <Button
                   variant="success"
+                  disabled={wizSaving}
                   onClick={async () => {
                     if (wizExistingBudget) {
+                      setWizError(null);
                       setWizConfirmOverwrite({ activateImmediately: true });
                       return;
                     }
@@ -1749,51 +1911,7 @@ export default function BudgetPage() {
             )}
           </div>
         </div>
-      </Modal>
-
-      <Modal
-        open={Boolean(wizConfirmOverwrite)}
-        onClose={() => setWizConfirmOverwrite(null)}
-        title={t("bud.wizOverwriteTitle")}
-        subtitle={formatMonthLabel(wizYear, wizMonth, language)}
-        size="sm"
-      >
-        <div className="space-y-4">
-          <div className="flex items-start gap-3 rounded-2xl border border-amber-300/80 dark:border-amber-500/35 bg-amber-50/80 dark:bg-amber-500/10 p-4">
-            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
-            <div className="space-y-1.5 text-sm">
-              <p className="font-semibold text-[var(--text)] leading-snug">
-                {t("bud.wizOverwriteBody", {
-                  month: formatMonthLabel(wizYear, wizMonth, language),
-                  status: wizExistingBudget
-                    ? translateBudgetStatus(wizExistingBudget.status, language)
-                    : "",
-                })}
-              </p>
-              <p className="text-xs text-[var(--muted)] leading-relaxed">
-                {t("bud.wizOverwriteKeepTxHint")}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
-            <Button
-              variant="secondary"
-              onClick={() => setWizConfirmOverwrite(null)}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="danger"
-              onClick={async () => {
-                if (!wizConfirmOverwrite) return;
-                await commitWizardBudget(wizConfirmOverwrite.activateImmediately, true);
-              }}
-            >
-              {t("bud.wizOverwriteConfirmBtn")}
-            </Button>
-          </div>
-        </div>
+        )}
       </Modal>
     </div>
   );

@@ -403,6 +403,8 @@ const en = {
   "bud.wizOverwriteConfirmBtn": "Yes, Overwrite Budget",
   "bud.wizCreatedToast": "Your planned budget for {month} was created!",
   "bud.wizOverwrittenToast": "Your planned budget for {month} was updated!",
+  "bud.fullyAllocated": "All your income is fully allocated!",
+  "bud.wizSaveError": "Something went wrong while saving your budget. Please try again.",
 
   // Reports page
   "rep.subtitle": "Insights for {month} in {currency}",
@@ -1465,6 +1467,8 @@ const es: Record<TranslationKey, string> = {
   "bud.wizOverwriteConfirmBtn": "Sí, sobrescribir presupuesto",
   "bud.wizCreatedToast": "¡Tu presupuesto planeado para {month} fue creado!",
   "bud.wizOverwrittenToast": "¡Tu presupuesto planeado para {month} fue actualizado!",
+  "bud.fullyAllocated": "¡Todo tu ingreso está completamente asignado!",
+  "bud.wizSaveError": "Algo salió mal al guardar tu presupuesto. Inténtalo de nuevo.",
 
   // Reports page
   "rep.subtitle": "Análisis de {month} en {currency}",

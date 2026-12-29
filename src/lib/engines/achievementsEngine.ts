@@ -228,7 +228,7 @@ export function evaluateAchievements(params: {
       unlock("recurring_master", monthKey);
     }
 
-    const hasAdjustments = budget.allocations.some((a) => a.adjustmentHistory.length > 0);
+    const hasAdjustments = budget.allocations.some((a) => (a.adjustmentHistory ?? []).length > 0);
     if (hasAdjustments) {
       unlock("budget_review_champ", monthKey);
     }

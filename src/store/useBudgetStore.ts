@@ -1596,9 +1596,11 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
     }) => {
       const ws = get().workspace;
       if (!ws) return null;
-      const existing = ws.budgets.find((b) => b.year === year && b.month === month);
+      const safeYear = Math.min(2200, Math.max(2000, Math.round(year) || new Date().getFullYear()));
+      const safeMonth = Math.min(12, Math.max(1, Math.round(month) || new Date().getMonth() + 1));
+      const existing = ws.budgets.find((b) => b.year === safeYear && b.month === safeMonth);
       if (existing && !overwriteExisting) {
-        set({ activeYear: year, activeMonth: month });
+        set({ activeYear: safeYear, activeMonth: safeMonth });
         return existing;
       }
 
@@ -1608,13 +1610,13 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         )
       );
       const previousBudget = importPrevious ? sortedPrev[0] ?? null : null;
-      const rate = getExchangeRateForMonth(ws.monthlyExchangeRates, year, month);
+      const rate = getExchangeRateForMonth(ws.monthlyExchangeRates, safeYear, safeMonth);
       const defaultPm = ws.paymentMethods.find((p) => !p.archived)?.id;
 
       const { budget, generatedTransactions } = buildDraftBudgetFromPrevious({
         userId: ws.user.id,
-        year,
-        month,
+        year: safeYear,
+        month: safeMonth,
         previousBudget,
         categories: ws.categories,
         recurringExpenses: ws.recurringExpenses,
@@ -1634,11 +1636,11 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       const finalBudget: Budget = existing
         ? {
             ...budget,
-            id: existing.id,
-            userId: existing.userId,
-            year: existing.year,
-            month: existing.month,
-            createdAt: existing.createdAt,
+            id: existing.id || budget.id,
+            userId: ws.user.id,
+            year: safeYear,
+            month: safeMonth,
+            createdAt: existing.createdAt || now,
             status: activateImmediately ? "active" : "draft",
             activatedAt: activateImmediately ? existing.activatedAt ?? now : undefined,
             archivedAt: undefined,
@@ -1646,7 +1648,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         : budget;
 
       const baseOtherBudgets = existing
-        ? ws.budgets.filter((b) => b.id !== existing.id)
+        ? ws.budgets.filter((b) => !(b.year === safeYear && b.month === safeMonth))
         : ws.budgets;
 
       const updatedOtherBudgets = activateImmediately
@@ -1657,7 +1659,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           )
         : baseOtherBudgets;
 
-      set({ activeYear: year, activeMonth: month });
+      set({ activeYear: safeYear, activeMonth: safeMonth });
       await persist({
         ...ws,
         budgets: [finalBudget, ...updatedOtherBudgets],

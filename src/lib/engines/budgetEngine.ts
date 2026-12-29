@@ -875,11 +875,17 @@ export function buildDraftBudgetFromPrevious(params: {
 
   let allocations: BudgetAllocation[];
   if (customAllocations && customAllocations.length > 0) {
-    allocations = customAllocations.map((a) => ({
-      ...a,
-      plannedAmount: round2(a.currentAmount),
-      adjustmentHistory: a.adjustmentHistory.slice(-50),
-    }));
+    allocations = customAllocations.map((a) => {
+      const safeAmt = round2(Math.max(0, Number(a.currentAmount) || 0));
+      return {
+        ...a,
+        currentAmount: safeAmt,
+        plannedAmount: safeAmt,
+        adjustmentHistory: Array.isArray(a.adjustmentHistory)
+          ? a.adjustmentHistory.slice(-50)
+          : [],
+      };
+    });
   } else if (previousBudget && previousBudget.allocations.length > 0) {
     allocations = previousBudget.allocations.map((a) => ({
       categoryId: a.categoryId,
