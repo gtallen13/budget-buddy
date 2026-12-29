@@ -399,7 +399,9 @@ const en = {
   "bud.wizOverwriteBody":
     "Hey, you're about to overwrite {month}'s budget, which is already in play ({status}). Are you sure you want to replace it?",
   "bud.wizOverwriteKeepTxHint":
-    "Only the planned monthly budget and category allocations will be replaced — any transactions you already logged for this month stay intact.",
+    "Your planned monthly budget and category allocations will be replaced — any expense and savings transactions you already logged for this month stay intact.",
+  "bud.wizOverwriteReplaceIncome":
+    "Also replace {count} existing income entry(s) for this month ({oldAmount}) with the new planned income ({newAmount})",
   "bud.wizOverwriteConfirmBtn": "Yes, Overwrite Budget",
   "bud.wizCreatedToast": "Your planned budget for {month} was created!",
   "bud.wizOverwrittenToast": "Your planned budget for {month} was updated!",
@@ -705,6 +707,13 @@ const en = {
   "debt.extraHint": "Applied on top of all minimums toward Target #1 every month",
   "debt.perMonth": "/ mo",
   "debt.monthlyOutflow": "Total monthly debt commitment: {amount}",
+  "debt.extraUnsavedBadge": "Unsaved",
+  "debt.extraSavedBadge": "Saved",
+  "debt.saveExtraBtn": "Save Extra Payment",
+  "debt.savingExtraBtn": "Saving…",
+  "debt.resetExtraBtn": "Reset",
+  "debt.extraSavedToast": "Extra snowball payment saved ({amount}/mo)!",
+  "debt.extraSaveError": "Couldn't save your extra payment right now. Please try again.",
   "debt.useSurplusBtn": "Use {amount} unallocated surplus",
   "debt.windfallTitle": "One-Time Windfall Simulator",
   "debt.windfallSubtitle": "Test a bonus, aguinaldo, or extra lump sum",
@@ -1463,7 +1472,9 @@ const es: Record<TranslationKey, string> = {
   "bud.wizOverwriteBody":
     "Estás a punto de sobrescribir el presupuesto de {month}, que ya está en curso ({status}). ¿Estás seguro de que quieres reemplazarlo?",
   "bud.wizOverwriteKeepTxHint":
-    "Solo se reemplazará el presupuesto planeado y las asignaciones por categoría — cualquier movimiento que ya hayas registrado en este mes se mantiene intacto.",
+    "Se reemplazará el presupuesto planeado y las asignaciones por categoría — cualquier gasto o ahorro que ya hayas registrado en este mes se mantiene intacto.",
+  "bud.wizOverwriteReplaceIncome":
+    "Reemplazar también {count} ingreso(s) registrado(s) de este mes ({oldAmount}) por el nuevo ingreso planeado ({newAmount})",
   "bud.wizOverwriteConfirmBtn": "Sí, sobrescribir presupuesto",
   "bud.wizCreatedToast": "¡Tu presupuesto planeado para {month} fue creado!",
   "bud.wizOverwrittenToast": "¡Tu presupuesto planeado para {month} fue actualizado!",
@@ -1769,6 +1780,13 @@ const es: Record<TranslationKey, string> = {
   "debt.extraHint": "Se suma cada mes por encima de todos los mínimos hacia la Meta #1",
   "debt.perMonth": "/ mes",
   "debt.monthlyOutflow": "Compromiso mensual total: {amount}",
+  "debt.extraUnsavedBadge": "Sin guardar",
+  "debt.extraSavedBadge": "Guardado",
+  "debt.saveExtraBtn": "Guardar pago extra",
+  "debt.savingExtraBtn": "Guardando…",
+  "debt.resetExtraBtn": "Restablecer",
+  "debt.extraSavedToast": "¡Pago extra de Bola de Nieve guardado ({amount}/mes)!",
+  "debt.extraSaveError": "No se pudo guardar el pago extra ahora. Inténtalo de nuevo.",
   "debt.useSurplusBtn": "Usar {amount} sin asignar",
   "debt.windfallTitle": "Simulador de pago extra único",
   "debt.windfallSubtitle": "Prueba un bono, aguinaldo o ingreso extra",

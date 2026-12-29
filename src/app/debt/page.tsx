@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   PartyPopper,
   Plus,
   RotateCcw,
+  Save,
   Shield,
   Snowflake,
   Sparkles,
@@ -38,7 +39,7 @@ import {
   formatShortMonthLabel,
   getExchangeRateForMonth,
 } from "@/lib/engines/currency";
-import { cn, formatShortDate } from "@/lib/utils";
+import { cn, formatShortDate, round2 } from "@/lib/utils";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -77,6 +78,27 @@ export default function DebtSnowballPage() {
   const [windfallOpen, setWindfallOpen] = useState(false);
   const [windfallAmount, setWindfallAmount] = useState(0);
 
+  const savedExtra = workspace?.debtPlan?.extraMonthlyPayment ?? 0;
+  const [draftExtra, setDraftExtra] = useState<number>(savedExtra);
+  const [draftExtraInput, setDraftExtraInput] = useState<string>(
+    savedExtra > 0 ? String(savedExtra) : ""
+  );
+  const [savingExtra, setSavingExtra] = useState(false);
+  const [extraSaveError, setExtraSaveError] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setDraftExtra(savedExtra);
+    setDraftExtraInput(savedExtra > 0 ? String(savedExtra) : "");
+  }, [savedExtra]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
   if (!workspace) return null;
 
   const baseCurrency = workspace.user.baseCurrency;
@@ -93,6 +115,49 @@ export default function DebtSnowballPage() {
     updatedAt: "",
   };
 
+  const showSavedToast = (message: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToastMessage(message);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  };
+
+  const hasUnsavedExtra = Math.abs(round2(draftExtra) - round2(savedExtra)) >= 0.01;
+
+  const applyDraftExtra = (val: number) => {
+    const clamped = round2(Math.max(0, Number.isFinite(val) ? val : 0));
+    setDraftExtra(clamped);
+    setDraftExtraInput(clamped > 0 ? String(clamped) : "");
+    setExtraSaveError(null);
+  };
+
+  const handleSaveExtra = async () => {
+    if (savingExtra) return;
+    const cleanVal = round2(Math.max(0, Number.isFinite(draftExtra) ? draftExtra : 0));
+    setSavingExtra(true);
+    setExtraSaveError(null);
+    try {
+      const ok = await setDebtExtraMonthlyPayment(cleanVal);
+      if (ok) {
+        setDraftExtra(cleanVal);
+        setDraftExtraInput(cleanVal > 0 ? String(cleanVal) : "");
+        showSavedToast(
+          t("debt.extraSavedToast", {
+            amount: formatCurrency(cleanVal, baseCurrency),
+          })
+        );
+      } else {
+        setExtraSaveError(t("debt.extraSaveError"));
+      }
+    } catch {
+      setExtraSaveError(t("debt.extraSaveError"));
+    } finally {
+      setSavingExtra(false);
+    }
+  };
+
   // Active month's unallocated surplus for quick snowball suggestion
   const activeBudget =
     workspace.budgets.find((b) => b.year === activeYear && b.month === activeMonth) ?? null;
@@ -105,10 +170,10 @@ export default function DebtSnowballPage() {
   const activeTotals = computeBudgetTotals(activeBudget, monthTxs, workspace.categories);
   const unallocatedSurplus = activeTotals.unallocatedAmount;
 
-  // Strict Snowball simulation (excludes mortgages)
+  // Strict Snowball simulation (excludes mortgages) — live preview driven by draftExtra
   const snowball = simulateSnowballPlan({
     debts,
-    extraMonthlyPayment: debtPlan.extraMonthlyPayment,
+    extraMonthlyPayment: draftExtra,
     baseCurrency,
     usdToHnl: activeRate,
     startYear: activeYear,
@@ -120,7 +185,7 @@ export default function DebtSnowballPage() {
     windfallAmount > 0
       ? simulateSnowballPlan({
           debts,
-          extraMonthlyPayment: debtPlan.extraMonthlyPayment,
+          extraMonthlyPayment: draftExtra,
           oneTimeWindfall: windfallAmount,
           baseCurrency,
           usdToHnl: activeRate,
@@ -144,7 +209,8 @@ export default function DebtSnowballPage() {
 
   const sliderMax = Math.max(
     baseCurrency === "HNL" ? 15000 : 600,
-    Math.ceil(debtPlan.extraMonthlyPayment / 100) * 100,
+    Math.ceil(draftExtra / 100) * 100,
+    Math.ceil(savedExtra / 100) * 100,
     Math.ceil(unallocatedSurplus / 100) * 100
   );
   const sliderStep = baseCurrency === "HNL" ? 100 : 10;
@@ -853,12 +919,22 @@ export default function DebtSnowballPage() {
                 {snowball.orderedDebts.length > 0 && (
                   <>
                     <Card className="space-y-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <h2 className="font-display text-base font-bold text-[var(--text)]">
-                            {t("debt.extraTitle")}
-                          </h2>
-                          <p className="text-xs text-[var(--muted)]">{t("debt.extraHint")}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="font-display text-base font-bold text-[var(--text)]">
+                              {t("debt.extraTitle")}
+                            </h2>
+                            {hasUnsavedExtra ? (
+                              <Badge variant="amber">{t("debt.extraUnsavedBadge")}</Badge>
+                            ) : savedExtra > 0 ? (
+                              <Badge variant="green">
+                                <CheckCircle2 className="h-3 w-3" />
+                                {t("debt.extraSavedBadge")}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-[var(--muted)] mt-0.5">{t("debt.extraHint")}</p>
                         </div>
                         {snowball.monthsSaved > 0 && (
                           <Badge variant="green">
@@ -873,14 +949,14 @@ export default function DebtSnowballPage() {
                           min={0}
                           max={sliderMax}
                           step={sliderStep}
-                          value={Math.min(sliderMax, debtPlan.extraMonthlyPayment)}
-                          onChange={(e) => setDebtExtraMonthlyPayment(Number(e.target.value))}
+                          value={Math.min(sliderMax, draftExtra)}
+                          onChange={(e) => applyDraftExtra(Number(e.target.value))}
                           aria-label={t("debt.extraTitle")}
                           className="w-full accent-[#6D28D9] cursor-pointer"
                         />
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-display text-lg font-bold text-[#6D28D9] dark:text-purple-300 tabular-nums">
-                            +{formatCurrency(debtPlan.extraMonthlyPayment, baseCurrency)}{" "}
+                            +{formatCurrency(draftExtra, baseCurrency)}{" "}
                             <span className="text-xs font-medium text-[var(--muted)]">
                               {t("debt.perMonth")}
                             </span>
@@ -889,11 +965,26 @@ export default function DebtSnowballPage() {
                             type="number"
                             min="0"
                             step="any"
-                            value={debtPlan.extraMonthlyPayment || ""}
+                            value={draftExtraInput}
                             placeholder="0"
-                            onChange={(e) =>
-                              setDebtExtraMonthlyPayment(Math.max(0, Number(e.target.value) || 0))
-                            }
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setDraftExtraInput(raw);
+                              const parsed = Number(raw);
+                              setDraftExtra(
+                                raw.trim() === "" || !Number.isFinite(parsed)
+                                  ? 0
+                                  : round2(Math.max(0, parsed))
+                              );
+                              setExtraSaveError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void handleSaveExtra();
+                              }
+                            }}
+                            aria-label={t("debt.extraTitle")}
                             className="w-28 min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 text-right text-sm font-semibold text-[var(--text)] tabular-nums focus:border-[#6D28D9] focus:outline-none"
                           />
                         </div>
@@ -905,13 +996,46 @@ export default function DebtSnowballPage() {
                         })}
                       </p>
 
+                      {extraSaveError && (
+                        <div
+                          role="alert"
+                          className="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-300"
+                        >
+                          {extraSaveError}
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant={hasUnsavedExtra ? "primary" : "outline"}
+                          fullWidth
+                          disabled={savingExtra}
+                          onClick={handleSaveExtra}
+                        >
+                          <Save className="h-4 w-4" />
+                          {savingExtra ? t("debt.savingExtraBtn") : t("debt.saveExtraBtn")}
+                        </Button>
+                        {hasUnsavedExtra && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={savingExtra}
+                            onClick={() => applyDraftExtra(savedExtra)}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            {t("debt.resetExtraBtn")}
+                          </Button>
+                        )}
+                      </div>
+
                       {unallocatedSurplus > 0 && (
                         <Button
                           size="sm"
                           variant="outline"
                           fullWidth
                           tooltip={t("btip.useSurplus")}
-                          onClick={() => setDebtExtraMonthlyPayment(unallocatedSurplus)}
+                          onClick={() => applyDraftExtra(unallocatedSurplus)}
                         >
                           <Sparkles className="h-4 w-4 text-[#6D28D9]" />
                           {t("debt.useSurplusBtn", {
@@ -1141,6 +1265,27 @@ export default function DebtSnowballPage() {
           </div>
         </div>
       </Modal>
+
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md rounded-2xl bg-emerald-600 text-white shadow-xl ring-1 ring-emerald-400/40 px-4 py-3.5 text-sm font-semibold flex items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-3 duration-200"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-100" />
+            <span className="break-words">{toastMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            aria-label={t("common.close")}
+            className="shrink-0 rounded-full p-1 text-emerald-100 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

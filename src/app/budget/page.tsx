@@ -102,6 +102,7 @@ export default function BudgetPage() {
   const [wizConfirmOverwrite, setWizConfirmOverwrite] = useState<{
     activateImmediately: boolean;
   } | null>(null);
+  const [wizReplaceIncome, setWizReplaceIncome] = useState(true);
   const [wizSaving, setWizSaving] = useState(false);
   const [wizError, setWizError] = useState<string | null>(null);
 
@@ -385,6 +386,7 @@ export default function BudgetPage() {
     setWizOpenCalcCatId(null);
     setWizCalcExprMap({});
     setWizConfirmOverwrite(null);
+    setWizReplaceIncome(true);
     setWizSaving(false);
     setWizError(null);
     setWizardStep(1);
@@ -415,6 +417,7 @@ export default function BudgetPage() {
         activateImmediately,
         plannedOnly: true,
         overwriteExisting,
+        replaceExistingIncome: overwriteExisting ? wizReplaceIncome : false,
       });
       const label = formatMonthLabel(wizYear, wizMonth, language);
       setWizConfirmOverwrite(null);
@@ -443,6 +446,17 @@ export default function BudgetPage() {
   const wizAllocatedSum = round2(wizAllocs.reduce((a, b) => a + Math.max(0, b.currentAmount), 0));
   const wizEffectiveIncome =
     wizExpectedIncome > 0 ? wizExpectedIncome : wizImportPrev ? wizPrevBudget?.totalIncome ?? 0 : 0;
+  const wizExistingIncomeTxs = wizExistingBudget
+    ? getMonthTransactions(
+        workspace.transactions,
+        wizExistingBudget.id,
+        wizYear,
+        wizMonth
+      ).filter((tx) => tx.type === "income")
+    : [];
+  const wizExistingIncomeSum = round2(
+    wizExistingIncomeTxs.reduce((acc, tx) => acc + tx.amountBaseCurrency, 0)
+  );
   const wizDiff = round2(wizAllocatedSum - wizEffectiveIncome);
   const wizFullyAllocated = wizEffectiveIncome > 0 && Math.abs(wizDiff) < 0.01;
   const wizOverBy = wizEffectiveIncome > 0 && wizDiff >= 0.01 ? wizDiff : 0;
@@ -1183,6 +1197,24 @@ export default function BudgetPage() {
               </div>
             </div>
 
+            {wizExistingIncomeTxs.length > 0 && (
+              <label className="flex items-start gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs text-[var(--text)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={wizReplaceIncome}
+                  onChange={(e) => setWizReplaceIncome(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded accent-[#6D28D9] cursor-pointer"
+                />
+                <span className="leading-relaxed">
+                  {t("bud.wizOverwriteReplaceIncome", {
+                    count: wizExistingIncomeTxs.length,
+                    oldAmount: formatCurrency(wizExistingIncomeSum, baseCurrency),
+                    newAmount: formatCurrency(wizEffectiveIncome, baseCurrency),
+                  })}
+                </span>
+              </label>
+            )}
+
             {wizError && (
               <div
                 role="alert"
@@ -1885,6 +1917,7 @@ export default function BudgetPage() {
                   onClick={async () => {
                     if (wizExistingBudget) {
                       setWizError(null);
+                      setWizReplaceIncome(true);
                       setWizConfirmOverwrite({ activateImmediately: false });
                       return;
                     }
@@ -1899,6 +1932,7 @@ export default function BudgetPage() {
                   onClick={async () => {
                     if (wizExistingBudget) {
                       setWizError(null);
+                      setWizReplaceIncome(true);
                       setWizConfirmOverwrite({ activateImmediately: true });
                       return;
                     }

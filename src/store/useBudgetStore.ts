@@ -36,6 +36,7 @@ import {
   getCategoryKind,
   getMonthTransactions,
   recordAllocationAdjustment,
+  stripMonthIncomeTransactions,
 } from "@/lib/engines/budgetEngine";
 import { getDefaultSavingsCategoryId } from "@/lib/engines/goalsEngine";
 import {
@@ -215,6 +216,7 @@ interface BudgetStoreState {
     activateImmediately: boolean;
     plannedOnly?: boolean;
     overwriteExisting?: boolean;
+    replaceExistingIncome?: boolean;
   }) => Promise<Budget | null>;
   activateBudget: (budgetId: string) => Promise<void>;
   archiveBudget: (budgetId: string) => Promise<void>;
@@ -357,7 +359,7 @@ interface BudgetStoreState {
     descriptionPrefix?: string;
   }) => Promise<void>;
   deleteDebtPayment: (paymentId: string) => Promise<void>;
-  setDebtExtraMonthlyPayment: (amount: number) => Promise<void>;
+  setDebtExtraMonthlyPayment: (amount: number) => Promise<boolean>;
   dismissDebtCushionTip: () => Promise<void>;
 
   // Savings Goals (Cuenta Objetivo)
@@ -645,7 +647,7 @@ function getDefaultMonthForWorkspace(ws: WorkspaceSnapshot): { year: number; mon
 }
 
 export const useBudgetStore = create<BudgetStoreState>((set, get) => {
-  const persist = async (nextRaw: WorkspaceSnapshot, langOverride?: Language) => {
+  const persist = async (nextRaw: WorkspaceSnapshot, langOverride?: Language): Promise<boolean> => {
     const { activeYear, activeMonth, language } = get();
     const effectiveLang = langOverride ?? language;
     const next = finalizeWorkspace(nextRaw, activeYear, activeMonth, effectiveLang);
@@ -660,8 +662,10 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         syncStatus: res.ok ? "synced" : "error",
         syncError: res.ok ? null : res.error ?? "sync_error",
       });
+      return res.ok;
     } else {
       await getRepository().save(next);
+      return true;
     }
   };
 
@@ -1593,6 +1597,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       activateImmediately,
       plannedOnly = true,
       overwriteExisting = false,
+      replaceExistingIncome = true,
     }) => {
       const ws = get().workspace;
       if (!ws) return null;
@@ -1659,11 +1664,21 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           )
         : baseOtherBudgets;
 
+      const baseTransactions =
+        existing && overwriteExisting && replaceExistingIncome
+          ? stripMonthIncomeTransactions(
+              ws.transactions,
+              [existing.id, budget.id],
+              safeYear,
+              safeMonth
+            )
+          : ws.transactions;
+
       set({ activeYear: safeYear, activeMonth: safeMonth });
       await persist({
         ...ws,
         budgets: [finalBudget, ...updatedOtherBudgets],
-        transactions: [...generatedTransactions, ...ws.transactions],
+        transactions: [...generatedTransactions, ...baseTransactions],
       });
       return finalBudget;
     },
@@ -2561,14 +2576,17 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
 
     setDebtExtraMonthlyPayment: async (amount) => {
       const ws = get().workspace;
-      if (!ws) return;
+      if (!ws) return false;
       const now = new Date().toISOString();
+      const safeAmount = round2(
+        Math.min(100000000, Math.max(0, Number.isFinite(amount) ? amount : 0))
+      );
       const debtPlan = {
-        ...(ws.debtPlan ?? { cushionTipDismissed: false }),
-        extraMonthlyPayment: round2(Math.max(0, amount)),
+        extraMonthlyPayment: safeAmount,
+        cushionTipDismissed: Boolean(ws.debtPlan?.cushionTipDismissed),
         updatedAt: now,
       };
-      await persist({
+      return persist({
         ...ws,
         debtPlan,
         user: { ...ws.user, debtPlan },

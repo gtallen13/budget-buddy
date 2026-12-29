@@ -137,6 +137,23 @@ export function getMonthTransactions(
   );
 }
 
+export function stripMonthIncomeTransactions(
+  transactions: Transaction[],
+  budgetIds: string[],
+  year: number,
+  month: number
+): Transaction[] {
+  const idSet = new Set(budgetIds.filter(Boolean));
+  const prefix = getMonthKey(year, month);
+  return transactions.filter((tx) => {
+    if (tx.type !== "income") return true;
+    const isTargetMonth =
+      (tx.budgetId ? idSet.has(tx.budgetId) : false) ||
+      (tx.date ?? "").slice(0, 7) === prefix;
+    return !isTargetMonth;
+  });
+}
+
 export function computeBudgetTotals(
   budget: Budget | null,
   transactions: Transaction[],

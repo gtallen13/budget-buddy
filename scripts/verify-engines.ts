@@ -11,6 +11,7 @@ import {
   getMonthTransactions,
   recordAllocationAdjustment,
   sortCategoriesWithOtherLast,
+  stripMonthIncomeTransactions,
 } from "../src/lib/engines/budgetEngine";
 import {
   calculateRecommendedContribution,
@@ -1300,6 +1301,74 @@ test("Create Monthly Budget wizard auto-fills recurring + Debt Snowball and crea
   assert.equal(plannedTotals.totalIncome, plannedRes.budget.totalIncome);
   assert.equal(plannedTotals.totalSpent, 0);
   assert.equal(plannedTotals.remainingCash, plannedRes.budget.totalIncome);
+});
+
+test("Overwriting an existing month strips prior month income transactions while keeping expenses, savings, and other months intact", () => {
+  const demo = createDemoWorkspace();
+  const julyBudget = demo.budgets.find((b) => b.year === 2026 && b.month === 7)!;
+  const juneBudget = demo.budgets.find((b) => b.year === 2026 && b.month === 6)!;
+  const savingsCat = demo.categories.find((c) => c.kind === "savings")!;
+
+  const julySavingsTx = {
+    id: "tx_july_sav_keep",
+    userId: demo.user.id,
+    budgetId: julyBudget.id,
+    type: "savings" as const,
+    categoryId: savingsCat.id,
+    description: "Emergency deposit",
+    amountOriginal: 1500,
+    currency: "HNL" as const,
+    exchangeRate: DEFAULT_USD_TO_HNL,
+    amountBaseCurrency: 1500,
+    date: "2026-07-08",
+    createdAt: "2026-07-08T12:00:00.000Z",
+  };
+  const allTxs = [...demo.transactions, julySavingsTx];
+
+  const julyBefore = getMonthTransactions(allTxs, julyBudget.id, 2026, 7);
+  const julyIncomeBefore = julyBefore.filter((t) => t.type === "income");
+  const julyExpensesBefore = julyBefore.filter((t) => t.type === "expense");
+  const juneIncomeBefore = getMonthTransactions(allTxs, juneBudget.id, 2026, 6).filter(
+    (t) => t.type === "income"
+  );
+  assert.ok(julyIncomeBefore.length > 0, "July fixture should have prior income transactions");
+  assert.ok(julyExpensesBefore.length > 0, "July fixture should have expense transactions");
+  assert.ok(juneIncomeBefore.length > 0, "June fixture should have income transactions");
+
+  const stripped = stripMonthIncomeTransactions(allTxs, [julyBudget.id], 2026, 7);
+  const julyAfter = getMonthTransactions(stripped, julyBudget.id, 2026, 7);
+  const juneIncomeAfter = getMonthTransactions(stripped, juneBudget.id, 2026, 6).filter(
+    (t) => t.type === "income"
+  );
+
+  assert.equal(
+    julyAfter.filter((t) => t.type === "income").length,
+    0,
+    "All July income transactions should be stripped on overwrite"
+  );
+  assert.equal(
+    julyAfter.filter((t) => t.type === "expense").length,
+    julyExpensesBefore.length,
+    "All July expense transactions must remain intact"
+  );
+  assert.ok(
+    julyAfter.some((t) => t.id === "tx_july_sav_keep"),
+    "July savings transactions must remain intact"
+  );
+  assert.equal(
+    juneIncomeAfter.length,
+    juneIncomeBefore.length,
+    "Other months' income transactions must remain untouched"
+  );
+
+  // New overwritten planned budget totalIncome should now take effect in computeBudgetTotals
+  const overwrittenBudget = { ...julyBudget, totalIncome: 52000 };
+  const totalsAfter = computeBudgetTotals(overwrittenBudget, julyAfter, demo.categories);
+  assert.equal(
+    totalsAfter.totalIncome,
+    52000,
+    "computeBudgetTotals should reflect the new overwritten planned income"
+  );
 });
 
 console.log("\nAll Budget Buddy V1 engine checks passed!");
