@@ -5,6 +5,7 @@ import {
   buildDraftBudgetFromPrevious,
   computeBudgetTotals,
   computeDailyPacing,
+  computeWizardSeedAllocations,
   detectOverspendingSuggestions,
   getEffectiveTransactionType,
   getMonthTransactions,
@@ -72,6 +73,7 @@ import {
 } from "../src/lib/engines/seedData";
 import {
   computeMonthlyInterest,
+  getDefaultCategoryIdForDebtType,
   hasNegativeAmortization,
   monthlyRateToApr,
   simulateMortgageSummary,
@@ -1143,6 +1145,161 @@ test("Savings Goals (Cuenta Objetivo) projections, schedules, BAC interest, reke
   // Translation helper covers new Spanish savings category presets
   assert.equal(translateCategoryName("Emergency Fund", "es"), "Fondo de Emergencia");
   assert.equal(translateCategoryName("Retirement / 401k", "es"), "Retiro / Pensión");
+});
+
+test("Create Monthly Budget wizard auto-fills recurring + Debt Snowball and creates planned-only budgets", () => {
+  const housingCat = demo.categories.find((c) => c.name === "Housing")!;
+  const ccCat = demo.categories.find((c) => c.name === "Credit Cards")!;
+  const loansCat = demo.categories.find((c) => c.name === "Loans")!;
+  const foodCat = demo.categories.find((c) => c.name === "Food")!;
+
+  const sampleDebts: Debt[] = [
+    {
+      id: "debt_cc_1",
+      userId: demo.user.id,
+      name: "BAC Visa",
+      type: "credit_card",
+      currency: "HNL",
+      originalBalance: 25000,
+      currentBalance: 18000,
+      apr: 36,
+      minimumPayment: 1500,
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-07-01T00:00:00.000Z",
+    },
+    {
+      id: "debt_loan_1",
+      userId: demo.user.id,
+      name: "Personal Loan",
+      type: "personal_loan",
+      currency: "HNL",
+      originalBalance: 80000,
+      currentBalance: 50000,
+      apr: 18,
+      minimumPayment: 2000,
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-07-01T00:00:00.000Z",
+    },
+  ];
+
+  const snowballPlan = simulateSnowballPlan({
+    debts: sampleDebts,
+    extraMonthlyPayment: 1000,
+    baseCurrency: "HNL",
+    usdToHnl: DEFAULT_USD_TO_HNL,
+    startYear: 2026,
+    startMonth: 8,
+  });
+  assert.equal(snowballPlan.orderedDebts.length, 2);
+
+  const snowballItems = snowballPlan.orderedDebts.map((item) => ({
+    debtId: item.debt.id,
+    categoryId: getDefaultCategoryIdForDebtType(item.debt.type, demo.categories)!,
+    amountBase: item.recommendedPaymentBase,
+  }));
+
+  const selectedRecurring = [
+    {
+      id: "re_rent_test",
+      userId: demo.user.id,
+      name: "Rent",
+      expectedAmount: 8600,
+      currency: "HNL" as const,
+      categoryId: housingCat.id,
+      dueDay: 1,
+      active: true,
+      createdAt: "2026-07-01T00:00:00.000Z",
+    },
+  ];
+
+  // 1) Copy from previous OFF -> exact recurring + snowball sums
+  const seedFresh = computeWizardSeedAllocations({
+    categories: demo.categories,
+    previousBudget: null,
+    selectedRecurringExpenses: selectedRecurring,
+    selectedSnowballItems: snowballItems,
+    baseCurrency: "HNL",
+    usdToHnl: DEFAULT_USD_TO_HNL,
+  });
+  assert.equal(seedFresh.recurringByCategory[housingCat.id], 8600);
+  assert.equal(
+    seedFresh.allocations.find((a) => a.categoryId === housingCat.id)?.currentAmount,
+    8600
+  );
+  assert.equal(
+    seedFresh.allocations.find((a) => a.categoryId === foodCat.id)?.currentAmount,
+    0
+  );
+  const expectedCcSnowball = seedFresh.snowballByCategory[ccCat.id] ?? 0;
+  const expectedLoansSnowball = seedFresh.snowballByCategory[loansCat.id] ?? 0;
+  assert.equal(expectedCcSnowball, 2500, "Focus Credit Card should include min 1,500 + 1,000 extra snowball");
+  assert.equal(expectedLoansSnowball, 2000, "Personal Loan should include min 2,000");
+  assert.equal(
+    seedFresh.allocations.find((a) => a.categoryId === ccCat.id)?.currentAmount,
+    expectedCcSnowball
+  );
+  assert.equal(
+    seedFresh.allocations.find((a) => a.categoryId === loansCat.id)?.currentAmount,
+    expectedLoansSnowball
+  );
+
+  // 2) Copy from previous ON -> max(previous, recurring + snowball)
+  const prevWithHighHousing = {
+    ...julyBudget,
+    allocations: julyBudget.allocations.map((a) => {
+      if (a.categoryId === housingCat.id) return { ...a, currentAmount: 10000 };
+      if (a.categoryId === ccCat.id) return { ...a, currentAmount: 500 };
+      return a;
+    }),
+  };
+  const seedMerged = computeWizardSeedAllocations({
+    categories: demo.categories,
+    previousBudget: prevWithHighHousing,
+    selectedRecurringExpenses: selectedRecurring,
+    selectedSnowballItems: snowballItems,
+    baseCurrency: "HNL",
+    usdToHnl: DEFAULT_USD_TO_HNL,
+  });
+  assert.equal(
+    seedMerged.allocations.find((a) => a.categoryId === housingCat.id)?.currentAmount,
+    10000,
+    "Higher previous Housing allocation should be preserved"
+  );
+  assert.equal(
+    seedMerged.allocations.find((a) => a.categoryId === ccCat.id)?.currentAmount,
+    expectedCcSnowball,
+    "Snowball floor should raise Credit Cards above previous 500"
+  );
+
+  // 3) plannedOnly: true generates ZERO actual transactions while preserving planned income & allocations
+  const plannedRes = buildDraftBudgetFromPrevious({
+    userId: demo.user.id,
+    year: 2026,
+    month: 8,
+    previousBudget: prevWithHighHousing,
+    categories: demo.categories,
+    recurringExpenses: selectedRecurring,
+    recurringIncome: demo.recurringIncome,
+    baseCurrency: "HNL",
+    usdToHnl: DEFAULT_USD_TO_HNL,
+    selectedIncomeIds: demo.recurringIncome.filter((r) => r.active).map((r) => r.id),
+    selectedExpenseIds: selectedRecurring.map((r) => r.id),
+    customAllocations: seedMerged.allocations,
+    activateImmediately: true,
+    plannedOnly: true,
+    lang: "en",
+  });
+  assert.equal(plannedRes.generatedTransactions.length, 0);
+  assert.equal(plannedRes.budget.totalSpent, 0);
+  assert.ok(plannedRes.budget.totalIncome > 0);
+  assert.equal(plannedRes.budget.status, "active");
+
+  const plannedTotals = computeBudgetTotals(plannedRes.budget, [], demo.categories);
+  assert.equal(plannedTotals.totalIncome, plannedRes.budget.totalIncome);
+  assert.equal(plannedTotals.totalSpent, 0);
+  assert.equal(plannedTotals.remainingCash, plannedRes.budget.totalIncome);
 });
 
 console.log("\nAll Budget Buddy V1 engine checks passed!");

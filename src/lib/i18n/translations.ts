@@ -365,18 +365,33 @@ const en = {
   "bud.wizCopyPrevDesc":
     "Brings over your categories and starting amounts so you only tweak what changed.",
   "bud.wizStep2Desc":
-    "Select suggested recurring income sources to include in {month}.",
+    "Select your planned income sources for {month}. This sets your planned budget income — log actual paychecks as they arrive.",
   "bud.wizNoIncome":
     "No recurring income sources configured yet. You can add them anytime in Profile → Recurring Income.",
   "bud.wizStep3Desc":
-    "Recurring expenses auto-generate as draft entries so you can confirm actual amounts when bills arrive.",
+    "Select the recurring expenses and Debt Snowball payments to plan for this month. They will automatically pre-fill Step 4 as planned budget only (no actual payments logged yet).",
   "bud.wizNoExpense":
     "No recurring expenses configured yet. Add them in Profile → Recurring Expenses.",
   "bud.wizDueDay": "Due day {day}",
-  "bud.wizEstIncome": "Estimated income: {amount}",
+  "bud.wizEstIncome": "Planned income: {amount}",
+  "bud.wizAllocatedSummary": "Allocated: {allocated} · Remaining: {remaining}",
   "bud.wizFillSavings": "Fill Savings",
+  "bud.wizSnowballTitle": "Debt Snowball Payoff",
+  "bud.wizSnowballDesc":
+    "Your active Debt Snowball payments will be automatically pre-filled into Credit Cards / Loans on Step 4 (and remain editable).",
+  "bud.wizSnowballTotalBadge": "Total: {amount}",
+  "bud.wizSnowballMinOnly": "Minimum payment",
+  "bud.wizSnowballMinPlusExtra": "Min {min} + {extra} snowball",
+  "bud.wizSnowballOverlapWarn":
+    "Heads up: you also selected a recurring expense in {categories} above. Uncheck duplicates so they aren't counted twice on Step 4.",
+  "bud.wizSnowballBannerTitle": "Debt Snowball included: {amount} ({count} active debts)",
+  "bud.wizSnowballBannerDesc": "Pre-filled into {categories} below — still editable anytime",
+  "bud.wizSnowballExtraIncluded": "includes {extra} extra snowball",
+  "bud.wizRecurringPill": "Recurring: {amount}",
+  "bud.wizSnowballPill": "Snowball: {amount}",
+  "bud.wizStep5SnowballLine": "Includes {amount} planned for your Debt Snowball payoff",
   "bud.wizStep5Note":
-    "Any remaining amount is automatically placed in your Unallocated category so your zero-based budget stays balanced.",
+    "This creates your planned budget only (0 spent). Any unallocated income stays in Unallocated, and you can log real paychecks, bills, and debt payments as they happen.",
   "bud.wizSaveDraft": "Save Draft",
 
   // Reports page
@@ -1402,18 +1417,33 @@ const es: Record<TranslationKey, string> = {
   "bud.wizCopyPrevDesc":
     "Trae tus categorías y montos iniciales para que solo ajustes lo que cambió.",
   "bud.wizStep2Desc":
-    "Selecciona los ingresos recurrentes que deseas incluir en {month}.",
+    "Selecciona tus ingresos planeados para {month}. Esto define el ingreso planeado del presupuesto — registra cada pago real cuando llegue.",
   "bud.wizNoIncome":
     "Aún no tienes ingresos recurrentes. Puedes agregarlos en Perfil → Ingresos recurrentes.",
   "bud.wizStep3Desc":
-    "Los gastos fijos se generan como borrador para que confirmes el monto real cuando llegue el recibo.",
+    "Selecciona los gastos recurrentes y pagos de Bola de Nieve a planificar este mes. Llenarán automáticamente el Paso 4 solo como presupuesto planeado (sin registrar pagos reales todavía).",
   "bud.wizNoExpense":
     "Aún no tienes gastos recurrentes. Agrégalos en Perfil → Gastos recurrentes.",
   "bud.wizDueDay": "Vence el día {day}",
-  "bud.wizEstIncome": "Ingreso estimado: {amount}",
+  "bud.wizEstIncome": "Ingreso planeado: {amount}",
+  "bud.wizAllocatedSummary": "Asignado: {allocated} · Restante: {remaining}",
   "bud.wizFillSavings": "Llenar Ahorro",
+  "bud.wizSnowballTitle": "Pago Bola de Nieve",
+  "bud.wizSnowballDesc":
+    "Tus pagos activos de Bola de Nieve se pre-llenarán automáticamente en Tarjetas de Crédito / Préstamos en el Paso 4 (y podrás editarlos).",
+  "bud.wizSnowballTotalBadge": "Total: {amount}",
+  "bud.wizSnowballMinOnly": "Pago mínimo",
+  "bud.wizSnowballMinPlusExtra": "Mín {min} + {extra} bola de nieve",
+  "bud.wizSnowballOverlapWarn":
+    "Aviso: también seleccionaste un gasto recurrente en {categories} arriba. Desmarca duplicados para no contarlos dos veces en el Paso 4.",
+  "bud.wizSnowballBannerTitle": "Bola de Nieve incluida: {amount} ({count} deudas activas)",
+  "bud.wizSnowballBannerDesc": "Pre-llenado en {categories} abajo — puedes editarlo cuando quieras",
+  "bud.wizSnowballExtraIncluded": "incluye {extra} extra de bola de nieve",
+  "bud.wizRecurringPill": "Recurrente: {amount}",
+  "bud.wizSnowballPill": "Bola de Nieve: {amount}",
+  "bud.wizStep5SnowballLine": "Incluye {amount} planeados para tu plan Bola de Nieve",
   "bud.wizStep5Note":
-    "Cualquier monto restante se guarda automáticamente en Sin asignar para mantener balanceado tu presupuesto.",
+    "Esto crea solo tu presupuesto planeado (0 gastado). Cualquier ingreso libre queda en Sin asignar, y registrarás tus ingresos, recibos y pagos de deuda reales cuando ocurran.",
   "bud.wizSaveDraft": "Guardar borrador",
 
   // Reports page

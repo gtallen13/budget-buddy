@@ -688,6 +688,84 @@ export function recordAllocationAdjustment(
   });
 }
 
+export interface WizardSnowballAllocationItem {
+  debtId: string;
+  categoryId: string;
+  amountBase: number;
+}
+
+export interface WizardSeedAllocationsResult {
+  allocations: BudgetAllocation[];
+  recurringByCategory: Record<string, number>;
+  snowballByCategory: Record<string, number>;
+}
+
+/**
+ * Computes planned Step-4 allocations for the Create Monthly Budget wizard.
+ * - Sums selected recurring expenses and selected Debt Snowball monthly payments per category.
+ * - When `previousBudget` is provided ("Copy from previous month" ON), uses
+ *   `max(previousAmount, recurringSum + snowballSum)` so fixed bills & snowball payments are
+ *   always covered without wiping out prior variable buffers.
+ * - When `previousBudget` is null ("Copy from previous month" OFF), starts from the exact
+ *   `recurringSum + snowballSum` per category.
+ */
+export function computeWizardSeedAllocations(params: {
+  categories: Category[];
+  previousBudget: Budget | null;
+  selectedRecurringExpenses: RecurringExpense[];
+  selectedSnowballItems?: WizardSnowballAllocationItem[];
+  baseCurrency: "HNL" | "USD";
+  usdToHnl: number;
+}): WizardSeedAllocationsResult {
+  const {
+    categories,
+    previousBudget,
+    selectedRecurringExpenses,
+    selectedSnowballItems = [],
+    baseCurrency,
+    usdToHnl,
+  } = params;
+
+  const recurringByCategory: Record<string, number> = {};
+  for (const re of selectedRecurringExpenses) {
+    if (!re.categoryId) continue;
+    const baseAmt = convertCurrency(re.expectedAmount, re.currency, baseCurrency, usdToHnl);
+    recurringByCategory[re.categoryId] = round2((recurringByCategory[re.categoryId] ?? 0) + baseAmt);
+  }
+
+  const snowballByCategory: Record<string, number> = {};
+  for (const item of selectedSnowballItems) {
+    if (!item.categoryId || !Number.isFinite(item.amountBase) || item.amountBase <= 0) continue;
+    snowballByCategory[item.categoryId] = round2(
+      (snowballByCategory[item.categoryId] ?? 0) + item.amountBase
+    );
+  }
+
+  const activeCats = sortCategoriesWithOtherLast(
+    categories.filter((c) => !c.archived && !isUnallocatedCategory(c))
+  );
+
+  const allocations: BudgetAllocation[] = activeCats.map((c) => {
+    const recSum = recurringByCategory[c.id] ?? 0;
+    const snowSum = snowballByCategory[c.id] ?? 0;
+    const plannedFloor = round2(recSum + snowSum);
+    const prevAmt = previousBudget?.allocations.find((a) => a.categoryId === c.id)?.currentAmount ?? 0;
+    const seeded = previousBudget ? round2(Math.max(prevAmt, plannedFloor)) : plannedFloor;
+    return {
+      categoryId: c.id,
+      plannedAmount: seeded,
+      currentAmount: seeded,
+      adjustmentHistory: [],
+    };
+  });
+
+  return {
+    allocations,
+    recurringByCategory,
+    snowballByCategory,
+  };
+}
+
 export function buildDraftBudgetFromPrevious(params: {
   userId: string;
   year: number;
@@ -703,6 +781,7 @@ export function buildDraftBudgetFromPrevious(params: {
   selectedExpenseIds?: string[];
   customAllocations?: BudgetAllocation[];
   activateImmediately?: boolean;
+  plannedOnly?: boolean;
   lang?: Language;
 }): {
   budget: Budget;
@@ -723,6 +802,7 @@ export function buildDraftBudgetFromPrevious(params: {
     selectedExpenseIds,
     customAllocations,
     activateImmediately = false,
+    plannedOnly = false,
     lang = "en",
   } = params;
 
@@ -741,52 +821,56 @@ export function buildDraftBudgetFromPrevious(params: {
     const breakdown = getRecurringIncomeBreakdown(ri);
     const netOriginal = breakdown.netAmount;
     const baseAmt = convertCurrency(netOriginal, ri.currency, baseCurrency, usdToHnl);
-    const notes = formatDeductionsNote(breakdown, ri.currency, lang);
     totalIncome = round2(totalIncome + baseAmt);
-    generatedTransactions.push({
-      id: generateId("tx"),
-      userId,
-      budgetId,
-      type: "income",
-      sourceName: ri.sourceName,
-      description: ri.sourceName,
-      amountOriginal: netOriginal,
-      currency: ri.currency,
-      exchangeRate: usdToHnl,
-      amountBaseCurrency: baseAmt,
-      notes,
-      date: `${monthKey}-01`,
-      recurringIncomeId: ri.id,
-      recurringConfirmed: true,
-      createdAt: now,
-    });
+    if (!plannedOnly) {
+      const notes = formatDeductionsNote(breakdown, ri.currency, lang);
+      generatedTransactions.push({
+        id: generateId("tx"),
+        userId,
+        budgetId,
+        type: "income",
+        sourceName: ri.sourceName,
+        description: ri.sourceName,
+        amountOriginal: netOriginal,
+        currency: ri.currency,
+        exchangeRate: usdToHnl,
+        amountBaseCurrency: baseAmt,
+        notes,
+        date: `${monthKey}-01`,
+        recurringIncomeId: ri.id,
+        recurringConfirmed: true,
+        createdAt: now,
+      });
+    }
   }
 
   const chosenExpenses = recurringExpenses.filter(
     (re) => re.active && (!selectedExpenseIds || selectedExpenseIds.includes(re.id))
   );
   let totalSpent = 0;
-  for (const re of chosenExpenses) {
-    const baseAmt = convertCurrency(re.expectedAmount, re.currency, baseCurrency, usdToHnl);
-    totalSpent = round2(totalSpent + baseAmt);
-    const dueDay = Math.min(daysInMonth, Math.max(1, re.dueDay ?? 1));
-    generatedTransactions.push({
-      id: generateId("tx"),
-      userId,
-      budgetId,
-      type: "expense",
-      categoryId: re.categoryId,
-      paymentMethodId: re.paymentMethodId ?? defaultPaymentMethodId,
-      description: re.name,
-      amountOriginal: re.expectedAmount,
-      currency: re.currency,
-      exchangeRate: usdToHnl,
-      amountBaseCurrency: baseAmt,
-      date: `${monthKey}-${String(dueDay).padStart(2, "0")}`,
-      recurringExpenseId: re.id,
-      recurringConfirmed: false,
-      createdAt: now,
-    });
+  if (!plannedOnly) {
+    for (const re of chosenExpenses) {
+      const baseAmt = convertCurrency(re.expectedAmount, re.currency, baseCurrency, usdToHnl);
+      totalSpent = round2(totalSpent + baseAmt);
+      const dueDay = Math.min(daysInMonth, Math.max(1, re.dueDay ?? 1));
+      generatedTransactions.push({
+        id: generateId("tx"),
+        userId,
+        budgetId,
+        type: "expense",
+        categoryId: re.categoryId,
+        paymentMethodId: re.paymentMethodId ?? defaultPaymentMethodId,
+        description: re.name,
+        amountOriginal: re.expectedAmount,
+        currency: re.currency,
+        exchangeRate: usdToHnl,
+        amountBaseCurrency: baseAmt,
+        date: `${monthKey}-${String(dueDay).padStart(2, "0")}`,
+        recurringExpenseId: re.id,
+        recurringConfirmed: false,
+        createdAt: now,
+      });
+    }
   }
 
   let allocations: BudgetAllocation[];

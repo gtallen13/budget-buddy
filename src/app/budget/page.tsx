@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Snowflake,
   Sparkles,
   Wand2,
 } from "lucide-react";
@@ -24,11 +25,17 @@ import {
 import {
   applyQuickAllocate,
   computeBudgetTotals,
+  computeWizardSeedAllocations,
   detectOverspendingSuggestions,
   getMonthTransactions,
+  isSavingsCategory,
   isUnallocatedCategory,
   sortCategoriesWithOtherLast,
 } from "@/lib/engines/budgetEngine";
+import {
+  getDefaultCategoryIdForDebtType,
+  simulateSnowballPlan,
+} from "@/lib/engines/debtEngine";
 import {
   formatCurrency,
   formatMonthLabel,
@@ -87,6 +94,8 @@ export default function BudgetPage() {
   const [wizImportPrev, setWizImportPrev] = useState(true);
   const [wizIncomeIds, setWizIncomeIds] = useState<string[]>([]);
   const [wizExpenseIds, setWizExpenseIds] = useState<string[]>([]);
+  const [wizSnowballDebtIds, setWizSnowballDebtIds] = useState<string[]>([]);
+  const [wizEditedCatIds, setWizEditedCatIds] = useState<string[]>([]);
   const [wizAllocs, setWizAllocs] = useState<BudgetAllocation[]>([]);
 
   const activeBudget =
@@ -186,25 +195,170 @@ export default function BudgetPage() {
     setSubView("wheel");
   };
 
+  const sortedBudgets = [...workspace.budgets].sort((a, b) =>
+    `${b.year}-${String(b.month).padStart(2, "0")}`.localeCompare(
+      `${a.year}-${String(a.month).padStart(2, "0")}`
+    )
+  );
+  const wizPrevBudget = sortedBudgets[0] ?? null;
+
+  const computeWizSnowballForMonth = (year: number, month: number) => {
+    const rate = getExchangeRateForMonth(workspace.monthlyExchangeRates, year, month);
+    const plan = simulateSnowballPlan({
+      debts: workspace.debts ?? [],
+      extraMonthlyPayment: workspace.debtPlan?.extraMonthlyPayment ?? 0,
+      baseCurrency,
+      usdToHnl: rate,
+      startYear: year,
+      startMonth: month,
+    });
+    const items = plan.orderedDebts
+      .map((item) => ({
+        item,
+        categoryId: getDefaultCategoryIdForDebtType(item.debt.type, workspace.categories) ?? "",
+      }))
+      .filter((entry) => Boolean(entry.categoryId));
+    return { rate, plan, items };
+  };
+
+  const { rate: wizRate, items: wizSnowballItems } = computeWizSnowballForMonth(wizYear, wizMonth);
+  const selectedWizSnowballItems = wizSnowballItems.filter((entry) =>
+    wizSnowballDebtIds.includes(entry.item.debt.id)
+  );
+  const selectedWizRecurringExpenses = workspace.recurringExpenses.filter(
+    (r) => r.active && wizExpenseIds.includes(r.id)
+  );
+
+  const wizSeed = computeWizardSeedAllocations({
+    categories: workspace.categories,
+    previousBudget: wizImportPrev ? wizPrevBudget : null,
+    selectedRecurringExpenses: selectedWizRecurringExpenses,
+    selectedSnowballItems: selectedWizSnowballItems.map((entry) => ({
+      debtId: entry.item.debt.id,
+      categoryId: entry.categoryId,
+      amountBase: entry.item.recommendedPaymentBase,
+    })),
+    baseCurrency,
+    usdToHnl: wizRate,
+  });
+
+  const wizSnowballTotal = round2(
+    selectedWizSnowballItems.reduce((sum, entry) => sum + entry.item.recommendedPaymentBase, 0)
+  );
+  const wizSnowballExtraTotal = round2(
+    selectedWizSnowballItems.reduce((sum, entry) => sum + entry.item.extraAppliedBase, 0)
+  );
+  const wizSnowballCategoryNames = [
+    ...new Set(
+      selectedWizSnowballItems
+        .map((entry) => catMap.get(entry.categoryId)?.name)
+        .filter((n): n is string => Boolean(n))
+        .map((n) => translateCategoryName(n, language))
+    ),
+  ];
+  const wizOverlapCategoryNames = [
+    ...new Set(
+      Object.keys(wizSeed.snowballByCategory)
+        .filter((catId) => (wizSeed.recurringByCategory[catId] ?? 0) > 0)
+        .map((catId) => catMap.get(catId)?.name)
+        .filter((n): n is string => Boolean(n))
+        .map((n) => translateCategoryName(n, language))
+    ),
+  ];
+
+  const syncWizardAllocations = (opts: {
+    year?: number;
+    month?: number;
+    importPrev?: boolean;
+    expenseIds?: string[];
+    snowballDebtIds?: string[];
+    editedCatIds?: string[];
+    currentAllocs?: BudgetAllocation[];
+  }) => {
+    const targetYear = opts.year ?? wizYear;
+    const targetMonth = opts.month ?? wizMonth;
+    const nextImportPrev = opts.importPrev ?? wizImportPrev;
+    const nextExpenseIds = opts.expenseIds ?? wizExpenseIds;
+    const nextSnowballIds = opts.snowballDebtIds ?? wizSnowballDebtIds;
+    const nextEdited = opts.editedCatIds ?? wizEditedCatIds;
+    const baseAllocs = opts.currentAllocs ?? wizAllocs;
+
+    const { rate, items } = computeWizSnowballForMonth(targetYear, targetMonth);
+    const seed = computeWizardSeedAllocations({
+      categories: workspace.categories,
+      previousBudget: nextImportPrev ? wizPrevBudget : null,
+      selectedRecurringExpenses: workspace.recurringExpenses.filter(
+        (r) => r.active && nextExpenseIds.includes(r.id)
+      ),
+      selectedSnowballItems: items
+        .filter((entry) => nextSnowballIds.includes(entry.item.debt.id))
+        .map((entry) => ({
+          debtId: entry.item.debt.id,
+          categoryId: entry.categoryId,
+          amountBase: entry.item.recommendedPaymentBase,
+        })),
+      baseCurrency,
+      usdToHnl: rate,
+    });
+
+    const editedSet = new Set(nextEdited);
+    const existingMap = new Map(baseAllocs.map((a) => [a.categoryId, a]));
+    const merged = seed.allocations.map((seeded) => {
+      if (editedSet.has(seeded.categoryId)) {
+        return existingMap.get(seeded.categoryId) ?? seeded;
+      }
+      return seeded;
+    });
+    setWizAllocs(merged);
+  };
+
+  const getWizardChipsForCategory = (categoryId: string): MathQuickChip[] => {
+    const recChips: MathQuickChip[] = selectedWizRecurringExpenses
+      .filter((r) => r.categoryId === categoryId)
+      .map((r) => ({
+        label: r.name,
+        amount: convertCurrency(r.expectedAmount, r.currency, baseCurrency, wizRate),
+      }));
+    const snowChips: MathQuickChip[] = selectedWizSnowballItems
+      .filter((entry) => entry.categoryId === categoryId)
+      .map((entry) => ({
+        label: entry.item.debt.name,
+        amount: entry.item.recommendedPaymentBase,
+      }));
+    return [...recChips, ...snowChips];
+  };
+
   const openWizard = () => {
     const nextMonth = shiftMonth(activeYear, activeMonth, activeBudget ? 1 : 0);
+    const initialIncomeIds = workspace.recurringIncome.filter((r) => r.active).map((r) => r.id);
+    const initialExpenseIds = workspace.recurringExpenses.filter((r) => r.active).map((r) => r.id);
+    const { rate, items } = computeWizSnowballForMonth(nextMonth.year, nextMonth.month);
+    const initialSnowballIds = items.map((entry) => entry.item.debt.id);
+    const initialSeed = computeWizardSeedAllocations({
+      categories: workspace.categories,
+      previousBudget: wizPrevBudget,
+      selectedRecurringExpenses: workspace.recurringExpenses.filter(
+        (r) => r.active && initialExpenseIds.includes(r.id)
+      ),
+      selectedSnowballItems: items.map((entry) => ({
+        debtId: entry.item.debt.id,
+        categoryId: entry.categoryId,
+        amountBase: entry.item.recommendedPaymentBase,
+      })),
+      baseCurrency,
+      usdToHnl: rate,
+    });
+
     setWizYear(nextMonth.year);
     setWizMonth(nextMonth.month);
     setWizImportPrev(true);
-    setWizIncomeIds(workspace.recurringIncome.filter((r) => r.active).map((r) => r.id));
-    setWizExpenseIds(workspace.recurringExpenses.filter((r) => r.active).map((r) => r.id));
-    const seedAllocs = sortCategoriesWithOtherLast(
-      workspace.categories.filter((c) => !c.archived && !isUnallocatedCategory(c))
-    ).map((c) => {
-        const prev = activeBudget?.allocations.find((a) => a.categoryId === c.id);
-        return {
-          categoryId: c.id,
-          plannedAmount: prev?.currentAmount ?? 0,
-          currentAmount: prev?.currentAmount ?? 0,
-          adjustmentHistory: [],
-        };
-      });
-    setWizAllocs(seedAllocs);
+    setWizIncomeIds(initialIncomeIds);
+    setWizExpenseIds(initialExpenseIds);
+    setWizSnowballDebtIds(initialSnowballIds);
+    setWizEditedCatIds([]);
+    setWizAllocs(initialSeed.allocations);
+    setWizOpenCalcCatId(null);
+    setWizCalcExprMap({});
     setWizardStep(1);
     setWizardOpen(true);
   };
@@ -212,20 +366,14 @@ export default function BudgetPage() {
   const wizExpectedIncome = round2(
     workspace.recurringIncome
       .filter((r) => wizIncomeIds.includes(r.id))
-      .reduce(
-        (a, r) => a + convertCurrency(r.expectedAmount, r.currency, baseCurrency, activeRate),
-        0
-      )
+      .reduce((a, r) => {
+        const net = getRecurringIncomeBreakdown(r).netAmount;
+        return a + convertCurrency(net, r.currency, baseCurrency, wizRate);
+      }, 0)
   );
-  const wizAllocatedSum = wizAllocs.reduce((a, b) => a + b.currentAmount, 0);
+  const wizAllocatedSum = round2(wizAllocs.reduce((a, b) => a + Math.max(0, b.currentAmount), 0));
   const wizEffectiveIncome =
-    wizExpectedIncome > 0 ? wizExpectedIncome : activeBudget?.totalIncome ?? 0;
-
-  const sortedBudgets = [...workspace.budgets].sort((a, b) =>
-    `${b.year}-${String(b.month).padStart(2, "0")}`.localeCompare(
-      `${a.year}-${String(a.month).padStart(2, "0")}`
-    )
-  );
+    wizExpectedIncome > 0 ? wizExpectedIncome : wizImportPrev ? wizPrevBudget?.totalIncome ?? 0 : 0;
 
   const historyCatAlloc = historyModalCatId
     ? activeBudget?.allocations.find((a) => a.categoryId === historyModalCatId)
@@ -930,7 +1078,11 @@ export default function BudgetPage() {
                   </label>
                   <select
                     value={wizMonth}
-                    onChange={(e) => setWizMonth(Number(e.target.value))}
+                    onChange={(e) => {
+                      const nextM = Number(e.target.value);
+                      setWizMonth(nextM);
+                      syncWizardAllocations({ month: nextM });
+                    }}
                     className="mt-1 w-full min-h-[44px] rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm"
                   >
                     {Array.from({ length: 12 }).map((_, i) => (
@@ -947,7 +1099,11 @@ export default function BudgetPage() {
                   <input
                     type="number"
                     value={wizYear}
-                    onChange={(e) => setWizYear(Number(e.target.value) || 2026)}
+                    onChange={(e) => {
+                      const nextY = Number(e.target.value) || 2026;
+                      setWizYear(nextY);
+                      syncWizardAllocations({ year: nextY });
+                    }}
                     className="mt-1 w-full min-h-[44px] rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm"
                   />
                 </div>
@@ -956,7 +1112,12 @@ export default function BudgetPage() {
                 <input
                   type="checkbox"
                   checked={wizImportPrev}
-                  onChange={(e) => setWizImportPrev(e.target.checked)}
+                  onChange={(e) => {
+                    const nextImport = e.target.checked;
+                    setWizImportPrev(nextImport);
+                    setWizEditedCatIds([]);
+                    syncWizardAllocations({ importPrev: nextImport, editedCatIds: [] });
+                  }}
                   className="h-4 w-4 accent-[#6D28D9]"
                 />
                 <div>
@@ -1034,50 +1195,164 @@ export default function BudgetPage() {
           )}
 
           {wizardStep === 3 && (
-            <div className="space-y-3">
+            <div className="space-y-4 max-h-[380px] overflow-y-auto pr-1">
               <p className="text-sm text-[var(--muted)]">{t("bud.wizStep3Desc")}</p>
-              {workspace.recurringExpenses.filter((r) => r.active).length === 0 ? (
-                <p className="rounded-2xl bg-[var(--surface-subtle)] p-4 text-xs text-[var(--muted)]">
-                  {t("bud.wizNoExpense")}
-                </p>
-              ) : (
-                workspace.recurringExpenses
-                  .filter((r) => r.active)
-                  .map((r) => {
-                    const checked = wizExpenseIds.includes(r.id);
-                    return (
-                      <label
-                        key={r.id}
-                        className="flex items-center justify-between rounded-2xl border border-[var(--border)] p-3.5 cursor-pointer"
-                      >
-                        <div className="flex items-center gap-3">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setWizExpenseIds((prev) =>
-                                checked ? prev.filter((id) => id !== r.id) : [...prev, r.id]
-                              )
-                            }
-                            className="h-4 w-4 accent-[#6D28D9]"
-                          />
-                          <div>
-                            <p className="text-sm font-semibold text-[var(--text)]">{r.name}</p>
-                            <p className="text-xs text-[var(--muted)]">
-                              {t("bud.wizDueDay", { day: r.dueDay ?? 1 })} ·{" "}
-                              {translateCategoryName(
-                                catMap.get(r.categoryId)?.name ?? "Category",
-                                language
-                              )}
-                            </p>
+
+              <div className="space-y-2.5">
+                {workspace.recurringExpenses.filter((r) => r.active).length === 0 ? (
+                  <p className="rounded-2xl bg-[var(--surface-subtle)] p-4 text-xs text-[var(--muted)]">
+                    {t("bud.wizNoExpense")}
+                  </p>
+                ) : (
+                  workspace.recurringExpenses
+                    .filter((r) => r.active)
+                    .map((r) => {
+                      const checked = wizExpenseIds.includes(r.id);
+                      return (
+                        <label
+                          key={r.id}
+                          className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] p-3.5 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                const nextIds = checked
+                                  ? wizExpenseIds.filter((id) => id !== r.id)
+                                  : [...wizExpenseIds, r.id];
+                                const nextEdited = wizEditedCatIds.filter(
+                                  (cid) => cid !== r.categoryId
+                                );
+                                setWizExpenseIds(nextIds);
+                                setWizEditedCatIds(nextEdited);
+                                syncWizardAllocations({
+                                  expenseIds: nextIds,
+                                  editedCatIds: nextEdited,
+                                });
+                              }}
+                              className="h-4 w-4 shrink-0 accent-[#6D28D9]"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-[var(--text)]">
+                                {r.name}
+                              </p>
+                              <p className="text-xs text-[var(--muted)]">
+                                {t("bud.wizDueDay", { day: r.dueDay ?? 1 })} ·{" "}
+                                {translateCategoryName(
+                                  catMap.get(r.categoryId)?.name ?? "Category",
+                                  language
+                                )}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                        <span className="text-sm font-bold text-[var(--text)] tabular-nums">
-                          {formatCurrency(r.expectedAmount, r.currency)}
-                        </span>
-                      </label>
-                    );
-                  })
+                          <span className="shrink-0 text-sm font-bold text-[var(--text)] tabular-nums">
+                            {formatCurrency(r.expectedAmount, r.currency)}
+                          </span>
+                        </label>
+                      );
+                    })
+                )}
+              </div>
+
+              {wizSnowballItems.length > 0 && (
+                <div className="rounded-2xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-500/10 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Snowflake className="h-4 w-4 text-[#10B981]" />
+                      <p className="text-xs font-bold text-[var(--text)]">
+                        {t("bud.wizSnowballTitle")}
+                      </p>
+                    </div>
+                    <Badge variant="green" className="tabular-nums">
+                      {t("bud.wizSnowballTotalBadge", {
+                        amount: formatCurrency(wizSnowballTotal, baseCurrency),
+                      })}
+                    </Badge>
+                  </div>
+                  <p className="text-[11px] text-[var(--muted)] leading-relaxed">
+                    {t("bud.wizSnowballDesc")}
+                  </p>
+                  <div className="space-y-2">
+                    {wizSnowballItems.map(({ item, categoryId }) => {
+                      const checked = wizSnowballDebtIds.includes(item.debt.id);
+                      const targetCatName = translateCategoryName(
+                        catMap.get(categoryId)?.name ?? "Loans",
+                        language
+                      );
+                      return (
+                        <label
+                          key={item.debt.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                const nextIds = checked
+                                  ? wizSnowballDebtIds.filter((id) => id !== item.debt.id)
+                                  : [...wizSnowballDebtIds, item.debt.id];
+                                const nextEdited = wizEditedCatIds.filter(
+                                  (cid) => cid !== categoryId
+                                );
+                                setWizSnowballDebtIds(nextIds);
+                                setWizEditedCatIds(nextEdited);
+                                syncWizardAllocations({
+                                  snowballDebtIds: nextIds,
+                                  editedCatIds: nextEdited,
+                                });
+                              }}
+                              className="h-4 w-4 shrink-0 accent-[#10B981]"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-xs sm:text-sm font-semibold text-[var(--text)]">
+                                  #{item.rank} {item.debt.name}
+                                </span>
+                                {item.rank === 1 && (
+                                  <Badge variant="green" className="text-[10px] py-0 px-1.5">
+                                    {t("debt.focusBadge")}
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[var(--muted)] tabular-nums">
+                                {targetCatName}
+                                {item.extraAppliedBase > 0
+                                  ? ` · ${t("bud.wizSnowballMinPlusExtra", {
+                                      min: formatCurrency(item.minimumBase, baseCurrency),
+                                      extra: formatCurrency(item.extraAppliedBase, baseCurrency),
+                                    })}`
+                                  : ` · ${t("bud.wizSnowballMinOnly")}`}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 tabular-nums">
+                            <span className="block text-sm font-bold text-[#10B981]">
+                              {formatCurrency(item.recommendedPaymentBase, baseCurrency)}
+                            </span>
+                            {item.debt.currency !== baseCurrency && (
+                              <span className="block text-[10px] text-[var(--muted)]">
+                                {formatCurrency(item.recommendedPaymentNative, item.debt.currency)}
+                              </span>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  {wizOverlapCategoryNames.length > 0 && (
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 p-2.5 text-[11px] text-amber-800 dark:text-amber-300">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        {t("bud.wizSnowballOverlapWarn", {
+                          categories: wizOverlapCategoryNames.join(", "),
+                        })}
+                      </span>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1085,61 +1360,142 @@ export default function BudgetPage() {
           {wizardStep === 4 && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-[var(--muted)]">
-                  {t("bud.wizEstIncome", {
-                    amount: formatCurrency(wizEffectiveIncome, baseCurrency),
-                  })}
-                </p>
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-[var(--muted)] tabular-nums">
+                    {t("bud.wizEstIncome", {
+                      amount: formatCurrency(wizEffectiveIncome, baseCurrency),
+                    })}
+                  </p>
+                  <p
+                    className={cn(
+                      "text-xs font-semibold tabular-nums",
+                      wizAllocatedSum > wizEffectiveIncome && wizEffectiveIncome > 0
+                        ? "text-[#EF4444]"
+                        : "text-[#6D28D9] dark:text-purple-300"
+                    )}
+                  >
+                    {wizAllocatedSum > wizEffectiveIncome && wizEffectiveIncome > 0
+                      ? t("bud.overBy", {
+                          amount: formatCurrency(
+                            round2(wizAllocatedSum - wizEffectiveIncome),
+                            baseCurrency
+                          ),
+                        })
+                      : t("bud.wizAllocatedSummary", {
+                          allocated: formatCurrency(wizAllocatedSum, baseCurrency),
+                          remaining: formatCurrency(
+                            round2(Math.max(0, wizEffectiveIncome - wizAllocatedSum)),
+                            baseCurrency
+                          ),
+                        })}
+                  </p>
+                </div>
                 <div className="flex gap-1.5">
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() =>
-                      setWizAllocs(
-                        applyQuickAllocate(
-                          "split_50_30_20",
-                          wizEffectiveIncome,
-                          wizAllocs,
-                          workspace.categories
-                        )
-                      )
-                    }
+                    onClick={() => {
+                      const next = applyQuickAllocate(
+                        "split_50_30_20",
+                        wizEffectiveIncome,
+                        wizAllocs,
+                        workspace.categories
+                      );
+                      setWizAllocs(next);
+                      setWizEditedCatIds(next.map((a) => a.categoryId));
+                    }}
                   >
                     50/30/20
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() =>
-                      setWizAllocs(
-                        applyQuickAllocate(
-                          "autofill_savings",
-                          wizEffectiveIncome,
-                          wizAllocs,
-                          workspace.categories
-                        )
-                      )
-                    }
+                    onClick={() => {
+                      const next = applyQuickAllocate(
+                        "autofill_savings",
+                        wizEffectiveIncome,
+                        wizAllocs,
+                        workspace.categories
+                      );
+                      setWizAllocs(next);
+                      setWizEditedCatIds(next.map((a) => a.categoryId));
+                    }}
                   >
                     {t("bud.wizFillSavings")}
                   </Button>
                 </div>
               </div>
-              <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1">
+
+              {selectedWizSnowballItems.length > 0 && (
+                <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 p-3">
+                  <Snowflake className="h-4 w-4 shrink-0 text-[#10B981] mt-0.5" />
+                  <div className="min-w-0 text-xs">
+                    <p className="font-semibold text-[var(--text)] tabular-nums">
+                      {t("bud.wizSnowballBannerTitle", {
+                        amount: formatCurrency(wizSnowballTotal, baseCurrency),
+                        count: selectedWizSnowballItems.length,
+                      })}
+                    </p>
+                    <p className="text-[11px] text-[var(--muted)] mt-0.5 leading-relaxed">
+                      {t("bud.wizSnowballBannerDesc", {
+                        categories: wizSnowballCategoryNames.join(", "),
+                      })}
+                      {wizSnowballExtraTotal > 0
+                        ? ` · ${t("bud.wizSnowballExtraIncluded", {
+                            extra: formatCurrency(wizSnowballExtraTotal, baseCurrency),
+                          })}`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
                 {wizAllocs.map((a) => {
                   const cat = catMap.get(a.categoryId);
                   if (!cat) return null;
                   const isWizOpen = wizOpenCalcCatId === a.categoryId;
                   const wizExpr = wizCalcExprMap[a.categoryId] ?? String(a.currentAmount);
-                  const chips = getRecurringChipsForCategory(a.categoryId);
+                  const chips = getWizardChipsForCategory(a.categoryId);
+                  const recAmt = wizSeed.recurringByCategory[a.categoryId] ?? 0;
+                  const snowAmt = wizSeed.snowballByCategory[a.categoryId] ?? 0;
+                  const isSav = isSavingsCategory(cat);
                   return (
                     <div key={a.categoryId} className="space-y-2">
                       <div className="flex items-center justify-between gap-2.5">
                         <div className="flex items-center gap-2 min-w-0">
                           <CategoryIcon icon={cat.icon} color={cat.color} size="sm" />
-                          <span className="truncate text-sm font-medium text-[var(--text)]">
-                            {translateCategoryName(cat.name, language)}
-                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate text-sm font-medium text-[var(--text)]">
+                                {translateCategoryName(cat.name, language)}
+                              </span>
+                              {isSav && (
+                                <span className="shrink-0 rounded-full bg-teal-100 dark:bg-teal-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:text-teal-300">
+                                  {t("common.savings")}
+                                </span>
+                              )}
+                            </div>
+                            {(recAmt > 0 || snowAmt > 0) && (
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+                                {recAmt > 0 && (
+                                  <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 font-medium text-[var(--muted)]">
+                                    {t("bud.wizRecurringPill", {
+                                      amount: formatCurrency(recAmt, baseCurrency),
+                                    })}
+                                  </span>
+                                )}
+                                {snowAmt > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100/80 dark:bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                    <Snowflake className="h-2.5 w-2.5" />
+                                    {t("bud.wizSnowballPill", {
+                                      amount: formatCurrency(snowAmt, baseCurrency),
+                                    })}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
                         <div className="w-[156px] shrink-0">
                           <AmountMathInput
@@ -1167,6 +1523,9 @@ export default function BudgetPage() {
                                     : x
                                 )
                               );
+                              setWizEditedCatIds((prev) =>
+                                prev.includes(a.categoryId) ? prev : [...prev, a.categoryId]
+                              );
                               setWizCalcExprMap((m) => ({
                                 ...m,
                                 [a.categoryId]: String(v),
@@ -1191,6 +1550,9 @@ export default function BudgetPage() {
                                     : x
                                 )
                               );
+                              setWizEditedCatIds((prev) =>
+                                prev.includes(a.categoryId) ? prev : [...prev, a.categoryId]
+                              );
                             }
                           }}
                           onApply={() => {
@@ -1202,6 +1564,9 @@ export default function BudgetPage() {
                                     ? { ...x, currentAmount: res.value, plannedAmount: res.value }
                                     : x
                                 )
+                              );
+                              setWizEditedCatIds((prev) =>
+                                prev.includes(a.categoryId) ? prev : [...prev, a.categoryId]
                               );
                               setWizCalcExprMap((m) => ({
                                 ...m,
@@ -1248,6 +1613,16 @@ export default function BudgetPage() {
                   </p>
                 </div>
               </div>
+              {wizSnowballTotal > 0 && (
+                <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                  <Snowflake className="h-3.5 w-3.5" />
+                  <span>
+                    {t("bud.wizStep5SnowballLine", {
+                      amount: formatCurrency(wizSnowballTotal, baseCurrency),
+                    })}
+                  </span>
+                </div>
+              )}
               <p className="text-xs text-[var(--muted)] text-center break-words leading-relaxed">
                 {t("bud.wizStep5Note")}
               </p>
@@ -1265,7 +1640,16 @@ export default function BudgetPage() {
             </Button>
 
             {wizardStep < 5 ? (
-              <Button onClick={() => setWizardStep((s) => s + 1)}>{t("common.next")}</Button>
+              <Button
+                onClick={() => {
+                  if (wizardStep === 3) {
+                    syncWizardAllocations({});
+                  }
+                  setWizardStep((s) => s + 1);
+                }}
+              >
+                {t("common.next")}
+              </Button>
             ) : (
               <div className="flex gap-2">
                 <Button
@@ -1279,6 +1663,7 @@ export default function BudgetPage() {
                       selectedExpenseIds: wizExpenseIds,
                       customAllocations: wizAllocs,
                       activateImmediately: false,
+                      plannedOnly: true,
                     });
                     setWizardOpen(false);
                   }}
@@ -1296,6 +1681,7 @@ export default function BudgetPage() {
                       selectedExpenseIds: wizExpenseIds,
                       customAllocations: wizAllocs,
                       activateImmediately: true,
+                      plannedOnly: true,
                     });
                     setWizardOpen(false);
                   }}

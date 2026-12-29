@@ -213,6 +213,7 @@ interface BudgetStoreState {
     selectedExpenseIds: string[];
     customAllocations?: BudgetAllocation[];
     activateImmediately: boolean;
+    plannedOnly?: boolean;
   }) => Promise<Budget | null>;
   activateBudget: (budgetId: string) => Promise<void>;
   archiveBudget: (budgetId: string) => Promise<void>;
@@ -1589,6 +1590,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       selectedExpenseIds,
       customAllocations,
       activateImmediately,
+      plannedOnly = true,
     }) => {
       const ws = get().workspace;
       if (!ws) return null;
@@ -1622,6 +1624,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         selectedExpenseIds,
         customAllocations,
         activateImmediately,
+        plannedOnly,
         lang: get().language,
       });
 
