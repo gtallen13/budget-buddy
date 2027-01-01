@@ -19,7 +19,6 @@ import {
   convertCurrency,
   DEFAULT_USD_TO_HNL,
   getBudgetId,
-  getDaysInMonth,
   getExchangeRateForMonth,
   getMonthKey,
 } from "./currency";
@@ -390,7 +389,7 @@ export function createDemoWorkspace(): WorkspaceSnapshot {
       paymentMethodId: pm("Debit Card"),
       description: "Electricity Bill",
       recurringExpenseId: "rec_elec",
-      recurringConfirmed: false, // Unconfirmed bill to demonstrate Health Score #4 check-in
+      recurringConfirmed: true,
     }),
 
     // Entertainment (1,550) — Credit 1,550
@@ -683,6 +682,7 @@ export function createDemoWorkspace(): WorkspaceSnapshot {
     existingUnlocks: [],
     savingsGoals,
     savingsGoalEntries,
+    recurringExpenses,
   });
 
   return {
@@ -711,10 +711,11 @@ export function createDemoWorkspace(): WorkspaceSnapshot {
 }
 
 /**
- * Applies the unified 3-step Income-First Setup Wizard choices to a workspace:
+ * Applies the unified First-Run Setup Wizard choices to a workspace:
  * - Saves real recurring income and recurring expenses entered by the user
- * - Optionally logs them into the current month's budget, pre-allocates expense
- *   categories, and activates the budget when income > 0
+ * - Optionally logs recurring income into the current month's budget, reserves
+ *   recurring expense amounts in planned category allocations (without creating
+ *   expense transactions), and activates the budget when income > 0
  * - Marks user.onboardingCompleted = true so returning users never repeat setup
  */
 export function applyInitialSetupToWorkspace(params: {
@@ -743,7 +744,6 @@ export function applyInitialSetupToWorkspace(params: {
   const now = new Date().toISOString();
   const userId = ws.user.id;
   const monthKey = getMonthKey(year, month);
-  const daysInMonth = getDaysInMonth(year, month);
   const rate = getExchangeRateForMonth(ws.monthlyExchangeRates, year, month);
 
   const findCatId = (categoryName: string) => {
@@ -877,24 +877,6 @@ export function applyInitialSetupToWorkspace(params: {
         re.categoryId,
         round2((expenseByCategoryBase.get(re.categoryId) ?? 0) + baseAmt)
       );
-      const clampedDue = Math.min(daysInMonth, Math.max(1, re.dueDay ?? 1));
-      generatedTxs.push({
-        id: generateId("tx"),
-        userId,
-        budgetId: targetBudget.id,
-        type: "expense",
-        categoryId: re.categoryId,
-        paymentMethodId: re.paymentMethodId ?? defaultPmId,
-        description: re.name,
-        amountOriginal: re.expectedAmount,
-        currency: re.currency,
-        exchangeRate: rate,
-        amountBaseCurrency: baseAmt,
-        date: `${monthKey}-${String(clampedDue).padStart(2, "0")}`,
-        recurringExpenseId: re.id,
-        recurringConfirmed: false,
-        createdAt: now,
-      });
     }
 
     transactions = [...generatedTxs, ...transactions];

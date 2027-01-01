@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react";
 import {
   Calendar as CalendarIcon,
-  CheckCircle2,
   Edit3,
   List,
   Plus,
@@ -38,7 +37,6 @@ export default function TransactionsPage() {
   const activeMonth = useBudgetStore((s) => s.activeMonth);
   const openQuickAdd = useBudgetStore((s) => s.openQuickAdd);
   const deleteTransaction = useBudgetStore((s) => s.deleteTransaction);
-  const confirmRecurringTransaction = useBudgetStore((s) => s.confirmRecurringTransaction);
   const { language, t } = useTranslation();
 
   const [tab, setTab] = useState<TabMode>("all");
@@ -360,9 +358,6 @@ export default function TransactionsPage() {
                                   {t("debt.txBadge")}
                                 </Badge>
                               )}
-                              {tx.recurringExpenseId && !tx.recurringConfirmed && (
-                                <Badge variant="amber">{t("common.review")}</Badge>
-                              )}
                             </div>
                             <p className="truncate text-xs text-[var(--muted)]">
                               {isIncome
@@ -675,21 +670,6 @@ export default function TransactionsPage() {
                 </div>
               )}
             </div>
-
-            {detailTx.recurringExpenseId && !detailTx.recurringConfirmed && (
-              <Button
-                fullWidth
-                variant="success"
-                tooltip={t("btip.confirmBill")}
-                onClick={async () => {
-                  await confirmRecurringTransaction(detailTx.id);
-                  setDetailTx(null);
-                }}
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                {t("tx.confirmRecurring")}
-              </Button>
-            )}
 
             <div className="flex gap-2.5 pt-2">
               <Button

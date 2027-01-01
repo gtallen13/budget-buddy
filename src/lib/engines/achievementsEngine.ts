@@ -5,6 +5,7 @@ import type {
   Category,
   Debt,
   DebtPayment,
+  RecurringExpense,
   SavingsGoal,
   SavingsGoalEntry,
   Transaction,
@@ -58,7 +59,7 @@ export const ACHIEVEMENT_DEFINITIONS: Achievement[] = [
   {
     id: "recurring_master",
     name: "Recurring Master",
-    description: "Review and confirm all auto-generated recurring bills this month.",
+    description: "Plan your recurring expenses in your monthly budget and stay on top of fixed bills.",
     icon: "repeat",
     color: "#8B5CF6",
     repeatable: true,
@@ -131,6 +132,7 @@ export function evaluateAchievements(params: {
   debtPayments?: DebtPayment[];
   savingsGoals?: SavingsGoal[];
   savingsGoalEntries?: SavingsGoalEntry[];
+  recurringExpenses?: RecurringExpense[];
 }): AchievementUnlock[] {
   const {
     userId,
@@ -142,6 +144,7 @@ export function evaluateAchievements(params: {
     debtPayments = [],
     savingsGoals = [],
     savingsGoalEntries = [],
+    recurringExpenses = [],
   } = params;
   const nowIso = new Date().toISOString();
   const unlocks = [...existingUnlocks];
@@ -224,7 +227,10 @@ export function evaluateAchievements(params: {
     }
 
     const recurring = monthTxs.filter((t) => t.type === "expense" && Boolean(t.recurringExpenseId));
-    if (recurring.length > 0 && recurring.every((t) => Boolean(t.recurringConfirmed))) {
+    if (
+      (recurringExpenses.some((r) => r.active) && totals.totalAllocated > 0) ||
+      (recurring.length > 0 && recurring.every((t) => Boolean(t.recurringConfirmed)))
+    ) {
       unlock("recurring_master", monthKey);
     }
 

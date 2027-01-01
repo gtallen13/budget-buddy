@@ -20,7 +20,7 @@ export interface HealthComponentScore {
     | "adherence"
     | "categoryHealth"
     | "weeklyProgress"
-    | "recurring"
+    | "planning"
     | "consistency";
   label: string;
   score: number;
@@ -197,32 +197,39 @@ export function calculateBudgetHealthScore(
     }
   }
 
-  // 4. Recurring Expense Management (10 pts)
-  const recurringTxs = transactions.filter(
-    (t) => t.type === "expense" && Boolean(t.recurringExpenseId)
-  );
-  let recurringScore = 10;
-  if (recurringTxs.length > 0) {
-    const confirmedCount = recurringTxs.filter((t) => Boolean(t.recurringConfirmed)).length;
-    recurringScore = round2((confirmedCount / recurringTxs.length) * 10);
-    if (confirmedCount === recurringTxs.length) {
-      positives.push(
-        isEs
-          ? "Todos tus pagos recurrentes fueron confirmados"
-          : "All recurring bills reviewed & confirmed"
-      );
-    } else {
-      const pending = recurringTxs.length - confirmedCount;
+  // 4. Budget Planning (10 pts)
+  let planningScore = 0;
+  if (planBase > 0) {
+    const overAllocRatio =
+      totals.totalAllocated > planBase
+        ? (totals.totalAllocated - planBase) / planBase
+        : 0;
+    planningScore =
+      totals.totalAllocated <= planBase
+        ? round2(Math.min(10, (totals.totalAllocated / planBase) * 10))
+        : round2(Math.max(4, 10 - overAllocRatio * 20));
+
+    if (totals.totalAllocated > planBase) {
       improvements.push(
         isEs
-          ? `${pending} ${pending === 1 ? "pago fijo necesita" : "pagos fijos necesitan"} tu confirmación`
-          : `${pending} recurring ${pending === 1 ? "bill needs" : "bills need"} your quick confirmation`
+          ? "Tus categorías planificadas superan tus ingresos del mes"
+          : "Planned categories exceed your monthly income"
+      );
+    } else if (totals.allocatedPct >= 90) {
+      positives.push(
+        isEs
+          ? `Tu plan cubre el ${Math.round(totals.allocatedPct)}% de tus ingresos del mes`
+          : `Budget plan covers ${Math.round(totals.allocatedPct)}% of monthly income`
+      );
+    } else {
+      improvements.push(
+        isEs
+          ? "Asigna los ingresos sin asignar a categorías de tu presupuesto"
+          : "Assign remaining unallocated income to budget categories"
       );
     }
   } else {
-    positives.push(
-      isEs ? "Sin pagos recurrentes pendientes por revisar" : "No overdue recurring bills to review"
-    );
+    planningScore = totals.totalAllocated > 0 ? 5 : 0;
   }
 
   // 5. Transaction Consistency (10 pts)
@@ -260,7 +267,7 @@ export function calculateBudgetHealthScore(
       100,
       Math.max(
         0,
-        adherence + categoryHealth + weeklyProgress + recurringScore + consistencyScore
+        adherence + categoryHealth + weeklyProgress + planningScore + consistencyScore
       )
     )
   );
@@ -308,19 +315,19 @@ export function calculateBudgetHealthScore(
             : "Add budget allocations for weekly targets",
     },
     {
-      key: "recurring",
-      label: isEs ? "Pagos recurrentes" : "Recurring Bills",
-      score: recurringScore,
+      key: "planning",
+      label: isEs ? "Planificación del presupuesto" : "Budget Planning",
+      score: planningScore,
       maxScore: 10,
-      percent: round2((recurringScore / 10) * 100),
+      percent: round2((planningScore / 10) * 100),
       summary:
-        recurringTxs.length > 0
+        planBase > 0
           ? isEs
-            ? `${recurringTxs.filter((t) => t.recurringConfirmed).length} de ${recurringTxs.length} recibos confirmados`
-            : `${recurringTxs.filter((t) => t.recurringConfirmed).length} of ${recurringTxs.length} bills confirmed`
+            ? `${Math.round(totals.allocatedPct)}% de tus ingresos planificados`
+            : `${Math.round(totals.allocatedPct)}% of income planned`
           : isEs
-            ? "Aún no hay recibos recurrentes generados"
-            : "No recurring bills generated yet",
+            ? "Agrega ingresos para completar tu plan mensual"
+            : "Add income to complete your monthly plan",
     },
     {
       key: "consistency",

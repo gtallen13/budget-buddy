@@ -272,7 +272,6 @@ interface BudgetStoreState {
     }>
   ) => Promise<void>;
   deleteTransaction: (txId: string) => Promise<void>;
-  confirmRecurringTransaction: (txId: string, actualAmountOriginal?: number) => Promise<void>;
 
   // Categories (never hard-deleted)
   addCategory: (input: {
@@ -505,6 +504,7 @@ function finalizeWorkspace(
     debtPayments,
     savingsGoals,
     savingsGoalEntries,
+    recurringExpenses: ws.recurringExpenses,
   });
 
   return {
@@ -1996,17 +1996,6 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       });
     },
 
-    confirmRecurringTransaction: async (txId, actualAmountOriginal) => {
-      const ws = get().workspace;
-      if (!ws) return;
-      const existing = ws.transactions.find((t) => t.id === txId);
-      if (!existing) return;
-      await get().updateTransaction(txId, {
-        amountOriginal: actualAmountOriginal ?? existing.amountOriginal,
-        recurringConfirmed: true,
-      });
-    },
-
     addCategory: async ({ name, icon, color, kind }) => {
       const ws = get().workspace;
       if (!ws) return;
@@ -2172,6 +2161,10 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
 
       const daysInMonth = new Date(year, month, 0).getDate();
       const clampedDay = Math.min(daysInMonth, Math.max(1, rec.dueDay ?? 1));
+      const nowDate = new Date();
+      const isCurrentRealMonth =
+        nowDate.getFullYear() === year && nowDate.getMonth() + 1 === month;
+      const txDay = isCurrentRealMonth ? nowDate.getDate() : clampedDay;
       const defaultPm = rec.paymentMethodId ?? ws.paymentMethods.find((p) => !p.archived)?.id;
 
       const newTx: Transaction = {
@@ -2191,10 +2184,10 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           rate
         ),
         description: rec.name,
-        date: `${monthKey}-${String(clampedDay).padStart(2, "0")}`,
+        date: `${monthKey}-${String(txDay).padStart(2, "0")}`,
         recurringExpenseId: rec.id,
-        recurringConfirmed: false,
-        createdAt: new Date().toISOString(),
+        recurringConfirmed: true,
+        createdAt: nowDate.toISOString(),
       };
 
       await persist({

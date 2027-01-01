@@ -814,7 +814,6 @@ export function buildDraftBudgetFromPrevious(params: {
     recurringIncome,
     baseCurrency,
     usdToHnl,
-    defaultPaymentMethodId,
     selectedIncomeIds,
     selectedExpenseIds,
     customAllocations,
@@ -826,7 +825,6 @@ export function buildDraftBudgetFromPrevious(params: {
   const now = new Date().toISOString();
   const budgetId = getBudgetId(year, month, userId);
   const monthKey = getMonthKey(year, month);
-  const daysInMonth = getDaysInMonth(year, month);
 
   const generatedTransactions: Transaction[] = [];
 
@@ -861,33 +859,19 @@ export function buildDraftBudgetFromPrevious(params: {
     }
   }
 
+  // Keep recurring expenses in planned budget allocations without auto-creating
+  // expense transactions that distort spending or require manual review.
   const chosenExpenses = recurringExpenses.filter(
     (re) => re.active && (!selectedExpenseIds || selectedExpenseIds.includes(re.id))
   );
-  let totalSpent = 0;
-  if (!plannedOnly) {
-    for (const re of chosenExpenses) {
-      const baseAmt = convertCurrency(re.expectedAmount, re.currency, baseCurrency, usdToHnl);
-      totalSpent = round2(totalSpent + baseAmt);
-      const dueDay = Math.min(daysInMonth, Math.max(1, re.dueDay ?? 1));
-      generatedTransactions.push({
-        id: generateId("tx"),
-        userId,
-        budgetId,
-        type: "expense",
-        categoryId: re.categoryId,
-        paymentMethodId: re.paymentMethodId ?? defaultPaymentMethodId,
-        description: re.name,
-        amountOriginal: re.expectedAmount,
-        currency: re.currency,
-        exchangeRate: usdToHnl,
-        amountBaseCurrency: baseAmt,
-        date: `${monthKey}-${String(dueDay).padStart(2, "0")}`,
-        recurringExpenseId: re.id,
-        recurringConfirmed: false,
-        createdAt: now,
-      });
-    }
+  const totalSpent = 0;
+  const expenseByCategoryBase = new Map<string, number>();
+  for (const re of chosenExpenses) {
+    const baseAmt = convertCurrency(re.expectedAmount, re.currency, baseCurrency, usdToHnl);
+    expenseByCategoryBase.set(
+      re.categoryId,
+      round2((expenseByCategoryBase.get(re.categoryId) ?? 0) + baseAmt)
+    );
   }
 
   let allocations: BudgetAllocation[];
@@ -903,22 +887,44 @@ export function buildDraftBudgetFromPrevious(params: {
           : [],
       };
     });
-  } else if (previousBudget && previousBudget.allocations.length > 0) {
-    allocations = previousBudget.allocations.map((a) => ({
-      categoryId: a.categoryId,
-      plannedAmount: a.currentAmount,
-      currentAmount: a.currentAmount,
-      adjustmentHistory: [],
-    }));
   } else {
-    allocations = categories
-      .filter((c) => !c.archived && !isUnallocatedCategory(c))
-      .map((c) => ({
-        categoryId: c.id,
-        plannedAmount: 0,
-        currentAmount: 0,
+    if (previousBudget && previousBudget.allocations.length > 0) {
+      allocations = previousBudget.allocations.map((a) => ({
+        categoryId: a.categoryId,
+        plannedAmount: a.currentAmount,
+        currentAmount: a.currentAmount,
         adjustmentHistory: [],
       }));
+    } else {
+      allocations = categories
+        .filter((c) => !c.archived && !isUnallocatedCategory(c))
+        .map((c) => ({
+          categoryId: c.id,
+          plannedAmount: 0,
+          currentAmount: 0,
+          adjustmentHistory: [],
+        }));
+    }
+
+    for (const [catId, requiredBase] of expenseByCategoryBase.entries()) {
+      const idx = allocations.findIndex((a) => a.categoryId === catId);
+      if (idx >= 0) {
+        const current = allocations[idx];
+        const nextAmount = round2(Math.max(current.currentAmount, requiredBase));
+        allocations[idx] = {
+          ...current,
+          plannedAmount: round2(Math.max(current.plannedAmount, nextAmount)),
+          currentAmount: nextAmount,
+        };
+      } else {
+        allocations.push({
+          categoryId: catId,
+          plannedAmount: requiredBase,
+          currentAmount: requiredBase,
+          adjustmentHistory: [],
+        });
+      }
+    }
   }
 
   const effectiveIncome =

@@ -285,12 +285,16 @@ const en = {
     "Budget saved! Your Unallocated balance updated automatically.",
   "bud.emptyTitle": "Let's build your {month} budget.",
   "bud.emptyDesc":
-    "Use the 5-step wizard to copy your previous month, review recurring bills, and balance every unit of income.",
+    "Use the 5-step wizard to copy your previous month, plan recurring bills inside your categories, and balance every unit of income.",
   "bud.createMonthly": "Create Monthly Budget",
   "bud.exceededBy": "You exceeded {category} by {amount}",
   "bud.suggestMove": "Would you like to move {amount} from {source}?",
   "bud.moveFunds": "Move Funds",
   "bud.plannedAllocation": "Planned Allocation",
+  "bud.plannedRecurringTitle": "Planned Recurring Expenses",
+  "bud.plannedRecurringDesc":
+    "Included in your planned budget — not deducted from your balance until you log each payment.",
+  "bud.plannedBillsHint": "Planned fixed bills: {amount}",
   "bud.categoryProgress": "Category Progress & Weekly Goals",
   "bud.historyHint": "Click the clock icon on any row to view adjustment history.",
   "bud.editAllocations": "Edit Allocations",
@@ -459,7 +463,7 @@ const en = {
   "prof.saveMyData": "Save My Data",
   "prof.catDesc": "Create, edit, archive & restore",
   "prof.pmDesc": "Cash, Debit, Credit (archive only)",
-  "prof.recExpDesc": "Auto-generated monthly bills",
+  "prof.recExpDesc": "Planned fixed monthly bills",
   "prof.recIncDesc": "Suggested income sources",
   "prof.achDesc": "{count} unlocked",
   "prof.preferences": "Account Preferences",
@@ -525,12 +529,12 @@ const en = {
   // Recurring expenses
   "re.title": "Recurring Expenses",
   "re.subtitle":
-    "Auto-generated each month; confirm actual amounts to boost your Health Score.",
+    "Saved to plan your monthly budget categories. Log each bill when paid so your balance stays accurate.",
   "re.addBtn": "Add Bill",
   "re.generatedHeading": "This Month's Generated Bills",
   "re.emptyTitle": "No recurring bills yet",
   "re.emptyDesc":
-    "Add rent, internet, electricity, or subscriptions so Budget Buddy can include them automatically every month.",
+    "Add rent, internet, electricity, or subscriptions so Budget Buddy reserves them in your planned monthly budget.",
   "re.emptyBtn": "Add Recurring Expense",
   "re.editTitle": "Edit Recurring Expense",
   "re.addTitle": "Add Recurring Expense",
@@ -642,7 +646,7 @@ const en = {
   "debt.subtitle": "Smallest balance first — every payoff rolls forward into the next",
   "debt.addDebt": "Add Debt",
   "debt.addFirstDebt": "Add Your First Debt",
-  "debt.addMortgage": "Add Mortgage",
+  "debt.addMortgage": "Add Long-Term Debt",
   "debt.editDebt": "Edit Debt",
   "debt.deleteDebtTitle": "Delete debt?",
   "debt.deleteDebtDesc":
@@ -927,7 +931,7 @@ const en = {
   "setup.startMonthQuestion": "Would you like to start {month}'s budget with these values?",
   "setup.startMonthYesTitle": "Yes, start {month}'s budget with these values",
   "setup.startMonthYesDesc":
-    "Logs your recurring income, schedules your recurring bills to confirm, pre-fills their categories, and activates {month}'s budget right away.",
+    "Logs your recurring income, reserves your fixed bills in your planned budget categories, and activates {month}'s budget right away.",
   "setup.startMonthNoTitle": "No, just save my setup for later",
   "setup.startMonthNoDesc":
     "Saves your recurring income and bills to your profile without changing {month}'s budget yet, so you can configure this month manually whenever you're ready.",
@@ -935,7 +939,7 @@ const en = {
   "setup.finishSaveOnly": "Save Setup & Open App",
   "setup.applyLabel": "Apply to {month}'s budget now",
   "setup.applyHint":
-    "Logs your recurring income, schedules your fixed bills to confirm, and activates this month's budget.",
+    "Logs your recurring income, reserves your fixed bills in your planned budget categories, and activates this month's budget.",
   "setup.finishCta": "Finish & Open My Budget",
   "setup.removeRow": "Remove row",
 
@@ -1356,12 +1360,16 @@ const es: Record<TranslationKey, string> = {
     "¡Presupuesto guardado! Tu saldo Sin asignar se actualizó automáticamente.",
   "bud.emptyTitle": "Armemos tu presupuesto de {month}.",
   "bud.emptyDesc":
-    "Usa el asistente de 5 pasos para copiar el mes anterior, revisar pagos fijos y balancear tus ingresos.",
+    "Usa el asistente de 5 pasos para copiar el mes anterior, planificar pagos fijos en tus categorías y balancear tus ingresos.",
   "bud.createMonthly": "Crear presupuesto mensual",
   "bud.exceededBy": "Excediste {category} por {amount}",
   "bud.suggestMove": "¿Quieres mover {amount} desde {source}?",
   "bud.moveFunds": "Mover fondos",
   "bud.plannedAllocation": "Asignación planificada",
+  "bud.plannedRecurringTitle": "Gastos fijos planificados",
+  "bud.plannedRecurringDesc":
+    "Incluidos en tu presupuesto planificado — no se descuentan de tu saldo hasta que registres cada pago.",
+  "bud.plannedBillsHint": "Pagos fijos planificados: {amount}",
   "bud.categoryProgress": "Progreso por categoría y metas semanales",
   "bud.historyHint": "Toca el ícono de reloj en una fila para ver su historial de cambios.",
   "bud.editAllocations": "Editar asignaciones",
@@ -1532,7 +1540,7 @@ const es: Record<TranslationKey, string> = {
   "prof.saveMyData": "Guardar mis datos",
   "prof.catDesc": "Crear, editar, archivar y restaurar",
   "prof.pmDesc": "Efectivo, Débito, Crédito (solo archivar)",
-  "prof.recExpDesc": "Recibos mensuales automáticos",
+  "prof.recExpDesc": "Gastos fijos planificados del mes",
   "prof.recIncDesc": "Fuentes de ingreso sugeridas",
   "prof.achDesc": "{count} desbloqueados",
   "prof.preferences": "Preferencias de la cuenta",
@@ -1598,12 +1606,12 @@ const es: Record<TranslationKey, string> = {
   // Recurring expenses
   "re.title": "Gastos recurrentes",
   "re.subtitle":
-    "Se generan cada mes; confirma el monto real para mejorar tu Puntaje de Salud.",
+    "Se guardan para planificar las categorías de tu presupuesto. Registra cada pago cuando lo realices para mantener tu saldo real.",
   "re.addBtn": "Agregar recibo",
   "re.generatedHeading": "Pagos generados este mes",
   "re.emptyTitle": "Aún no tienes gastos recurrentes",
   "re.emptyDesc":
-    "Agrega alquiler, internet, luz o suscripciones para que Budget Buddy los incluya automáticamente cada mes.",
+    "Agrega alquiler, internet, luz o suscripciones para que Budget Buddy los reserve en tu presupuesto mensual planificado.",
   "re.emptyBtn": "Agregar gasto recurrente",
   "re.editTitle": "Editar gasto recurrente",
   "re.addTitle": "Agregar gasto recurrente",
@@ -1715,7 +1723,7 @@ const es: Record<TranslationKey, string> = {
   "debt.subtitle": "Saldo más pequeño primero — cada pago liquidado se suma al siguiente",
   "debt.addDebt": "Agregar deuda",
   "debt.addFirstDebt": "Agrega tu primera deuda",
-  "debt.addMortgage": "Agregar hipoteca",
+  "debt.addMortgage": "Agregar deuda a largo plazo",
   "debt.editDebt": "Editar deuda",
   "debt.deleteDebtTitle": "¿Eliminar deuda?",
   "debt.deleteDebtDesc":
@@ -2000,7 +2008,7 @@ const es: Record<TranslationKey, string> = {
   "setup.startMonthQuestion": "¿Te gustaría iniciar el presupuesto de {month} con estos valores?",
   "setup.startMonthYesTitle": "Sí, iniciar el presupuesto de {month} con estos valores",
   "setup.startMonthYesDesc":
-    "Registra tus ingresos recurrentes, programa tus gastos fijos por confirmar, prellena sus categorías y activa el presupuesto de {month} de inmediato.",
+    "Registra tus ingresos recurrentes, reserva tus gastos fijos en tus categorías planificadas y activa el presupuesto de {month} de inmediato.",
   "setup.startMonthNoTitle": "No, solo guardar mi configuración para después",
   "setup.startMonthNoDesc":
     "Guarda tus ingresos y gastos recurrentes en tu perfil sin cambiar aún el presupuesto de {month}, para que puedas configurarlo manualmente cuando estés listo.",
@@ -2008,7 +2016,7 @@ const es: Record<TranslationKey, string> = {
   "setup.finishSaveOnly": "Guardar configuración y abrir la app",
   "setup.applyLabel": "Aplicar al presupuesto de {month} ahora",
   "setup.applyHint":
-    "Registra tus ingresos recurrentes, programa tus gastos fijos por confirmar y activa el presupuesto de este mes.",
+    "Registra tus ingresos recurrentes, reserva tus gastos fijos en tus categorías planificadas y activa el presupuesto de este mes.",
   "setup.finishCta": "Terminar y abrir mi presupuesto",
   "setup.removeRow": "Quitar fila",
 
@@ -2288,7 +2296,7 @@ const ACHIEVEMENTS_ES: Record<string, { name: string; description: string }> = {
   },
   recurring_master: {
     name: "Maestro de pagos fijos",
-    description: "Revisa y confirma todos tus pagos recurrentes generados del mes.",
+    description: "Planifica tus gastos recurrentes en tu presupuesto mensual y mantén tus gastos fijos bajo control.",
   },
   budget_review_champ: {
     name: "Campeón de revisión",

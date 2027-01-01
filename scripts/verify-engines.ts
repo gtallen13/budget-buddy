@@ -229,6 +229,7 @@ test("Achievements unlock engine detects milestones without duplicates", () => {
     transactions: demo.transactions,
     categories: demo.categories,
     existingUnlocks: demo.achievementUnlocks,
+    recurringExpenses: demo.recurringExpenses,
   });
   assert.ok(unlocks.some((u) => u.achievementId === "first_budget"));
   assert.ok(unlocks.some((u) => u.achievementId === "under_budget"));
@@ -313,7 +314,8 @@ test("Bilingual EN/ES translations have full parity and Honduras localization", 
     now: new Date(2026, 6, 14),
     lang: "es",
   });
-  assert.ok(notifEs.some((n) => n.title.includes("pago fijo")));
+  assert.ok(!notifEs.some((n) => n.title.includes("pago fijo")));
+  assert.ok(notifEs.some((n) => n.title.includes("Excelente progreso")));
 });
 
 test("Safe inline calculator math expression parser", () => {
@@ -793,8 +795,8 @@ test("Income-first setup wizard saves templates, applies current month cleanly, 
   const expenseTxs = applied.transactions.filter((tx) => tx.type === "expense");
   assert.equal(incomeTxs.length, 2);
   assert.ok(incomeTxs.every((tx) => tx.recurringConfirmed === true));
-  assert.equal(expenseTxs.length, 3);
-  assert.ok(expenseTxs.every((tx) => tx.recurringConfirmed === false));
+  assert.equal(expenseTxs.length, 0, "Recurring expenses must stay in planned budget, not Transactions");
+  assert.equal(budgetApplied.totalSpent, 0);
 
   const housingCat = applied.categories.find((c) => c.name === "Housing")!;
   const utilitiesCat = applied.categories.find((c) => c.name === "Utilities")!;
@@ -1368,6 +1370,71 @@ test("Overwriting an existing month strips prior month income transactions while
     totalsAfter.totalIncome,
     52000,
     "computeBudgetTotals should reflect the new overwritten planned income"
+  );
+});
+
+test("buildDraftBudgetFromPrevious with plannedOnly: false creates income transactions only and reserves recurring expenses in planned allocations", () => {
+  const userId = "u_draft_planned_bills";
+  const housingCat = demo.categories.find((c) => c.name === "Housing")!;
+  const entCat = demo.categories.find((c) => c.name === "Entertainment")!;
+  const { budget, generatedTransactions } = buildDraftBudgetFromPrevious({
+    userId,
+    year: 2027,
+    month: 2,
+    previousBudget: null,
+    categories: demo.categories.map((c) => ({ ...c, userId })),
+    recurringIncome: [
+      {
+        id: "ri_1",
+        userId,
+        sourceName: "Salary",
+        expectedAmount: 35000,
+        currency: "HNL",
+        active: true,
+        createdAt: "2027-01-01T00:00:00.000Z",
+      },
+    ],
+    recurringExpenses: [
+      {
+        id: "re_rent",
+        userId,
+        name: "Rent",
+        expectedAmount: 8500,
+        currency: "HNL",
+        categoryId: housingCat.id,
+        dueDay: 1,
+        active: true,
+        createdAt: "2027-01-01T00:00:00.000Z",
+      },
+      {
+        id: "re_stream",
+        userId,
+        name: "Streaming",
+        expectedAmount: 10,
+        currency: "USD",
+        categoryId: entCat.id,
+        dueDay: 15,
+        active: true,
+        createdAt: "2027-01-01T00:00:00.000Z",
+      },
+    ],
+    baseCurrency: "HNL",
+    usdToHnl: 26.45,
+    activateImmediately: true,
+    plannedOnly: false,
+  });
+
+  assert.equal(generatedTransactions.length, 1);
+  assert.equal(generatedTransactions[0].type, "income");
+  assert.equal(budget.totalIncome, 35000);
+  assert.equal(budget.totalSpent, 0);
+  assert.equal(
+    budget.allocations.find((a) => a.categoryId === housingCat.id)?.currentAmount,
+    8500
+  );
+  assert.equal(
+    budget.allocations.find((a) => a.categoryId === entCat.id)?.currentAmount,
+    264.5
   );
 });
 

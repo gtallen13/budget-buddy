@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Archive,
@@ -9,6 +10,7 @@ import {
   History,
   PieChart,
   Plus,
+  Repeat,
   RotateCcw,
   SlidersHorizontal,
   Snowflake,
@@ -154,6 +156,19 @@ export default function BudgetPage() {
     activeYear,
     activeMonth
   );
+  const activeRecurringExpenses = workspace.recurringExpenses
+    .filter((r) => r.active)
+    .sort((a, b) => (a.dueDay ?? 1) - (b.dueDay ?? 1));
+  const plannedRecurringByCat = new Map<string, number>();
+  let plannedRecurringTotal = 0;
+  for (const r of activeRecurringExpenses) {
+    const baseAmt = convertCurrency(r.expectedAmount, r.currency, baseCurrency, activeRate);
+    plannedRecurringTotal = round2(plannedRecurringTotal + baseAmt);
+    plannedRecurringByCat.set(
+      r.categoryId,
+      round2((plannedRecurringByCat.get(r.categoryId) ?? 0) + baseAmt)
+    );
+  }
   const getRecurringChipsForCategory = (categoryId: string): MathQuickChip[] =>
     workspace.recurringExpenses
       .filter((r) => r.active && r.categoryId === categoryId)
@@ -824,6 +839,82 @@ export default function BudgetPage() {
               </div>
             </Card>
           </div>
+
+          {activeRecurringExpenses.length > 0 && (
+            <Card>
+              <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-100 text-[#6D28D9] dark:bg-purple-500/20 dark:text-purple-300">
+                    <Repeat className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-base font-bold text-[var(--text)]">
+                      {t("bud.plannedRecurringTitle")}
+                    </h2>
+                    <p className="text-xs text-[var(--muted)] mt-0.5">
+                      {t("bud.plannedRecurringDesc")}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className="font-display text-sm font-bold text-[var(--text)] tabular-nums whitespace-nowrap">
+                    {formatCurrency(plannedRecurringTotal, baseCurrency)}
+                  </span>
+                  <Link
+                    href="/profile/recurring-expenses"
+                    className="text-xs font-semibold text-[#6D28D9] hover:underline whitespace-nowrap"
+                  >
+                    {t("common.manage")}
+                  </Link>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {activeRecurringExpenses.map((rec) => {
+                  const cat = catMap.get(rec.categoryId);
+                  const baseAmt = convertCurrency(
+                    rec.expectedAmount,
+                    rec.currency,
+                    baseCurrency,
+                    activeRate
+                  );
+                  return (
+                    <div
+                      key={rec.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 px-3.5 py-2.5"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CategoryIcon
+                          icon={cat?.icon ?? "repeat"}
+                          color={cat?.color ?? "#6D28D9"}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[var(--text)]">
+                            {rec.name}
+                          </p>
+                          <p className="truncate text-[11px] text-[var(--muted)]">
+                            {translateCategoryName(cat?.name ?? "Category", language)} ·{" "}
+                            {t("bud.wizDueDay", { day: rec.dueDay ?? 1 })}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <p className="text-xs font-bold text-[var(--text)] whitespace-nowrap">
+                          {formatCurrency(rec.expectedAmount, rec.currency)}
+                        </p>
+                        {rec.currency !== baseCurrency && (
+                          <p className="text-[10px] text-[var(--muted)] whitespace-nowrap">
+                            ≈ {formatCurrency(baseAmt, baseCurrency)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
         </div>
       ) : subView === "edit" ? (
         <div className="max-w-2xl mx-auto space-y-5">
@@ -945,6 +1036,16 @@ export default function BudgetPage() {
                           </span>
                         </div>
                       </div>
+                      {(plannedRecurringByCat.get(alloc.categoryId) ?? 0) > 0 && (
+                        <p className="pl-11 -mt-1 text-[11px] text-[var(--muted)] tabular-nums">
+                          {t("bud.plannedBillsHint", {
+                            amount: formatCurrency(
+                              plannedRecurringByCat.get(alloc.categoryId) ?? 0,
+                              baseCurrency
+                            ),
+                          })}
+                        </p>
+                      )}
 
                       {isCalcOpen && (
                         <AmountMathKeypad

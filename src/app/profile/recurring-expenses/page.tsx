@@ -5,13 +5,12 @@ import Link from "next/link";
 import {
   ArrowLeft,
   CalendarPlus,
-  CheckCircle2,
   Edit3,
   Plus,
   Power,
   Trash2,
 } from "lucide-react";
-import type { Currency, RecurringExpense, Transaction } from "@/types/models";
+import type { Currency, RecurringExpense } from "@/types/models";
 import { useBudgetStore } from "@/store/useBudgetStore";
 import { useTranslation } from "@/lib/i18n/useTranslation";
 import {
@@ -28,7 +27,7 @@ import {
   formatMonthLabel,
   getExchangeRateForMonth,
 } from "@/lib/engines/currency";
-import { formatShortDate, round2 } from "@/lib/utils";
+import { round2 } from "@/lib/utils";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -47,7 +46,6 @@ export default function RecurringExpensesPage() {
   const updateRecurringExpense = useBudgetStore((s) => s.updateRecurringExpense);
   const deleteRecurringExpense = useBudgetStore((s) => s.deleteRecurringExpense);
   const toggleRecurringExpense = useBudgetStore((s) => s.toggleRecurringExpense);
-  const confirmRecurringTransaction = useBudgetStore((s) => s.confirmRecurringTransaction);
   const logRecurringExpenseForMonth = useBudgetStore((s) => s.logRecurringExpenseForMonth);
   const { language, t } = useTranslation();
 
@@ -59,10 +57,6 @@ export default function RecurringExpensesPage() {
   const [categoryId, setCategoryId] = useState("");
   const [paymentMethodId, setPaymentMethodId] = useState("");
   const [dueDay, setDueDay] = useState("1");
-
-  // Confirm actual amount modal for fluctuating bills
-  const [confirmingTx, setConfirmingTx] = useState<Transaction | null>(null);
-  const [actualAmount, setActualAmount] = useState<number>(0);
 
   if (!workspace) return null;
 
@@ -125,18 +119,6 @@ export default function RecurringExpensesPage() {
     setModalOpen(true);
   };
 
-  const openConfirmActual = (tx: Transaction) => {
-    setConfirmingTx(tx);
-    setActualAmount(tx.amountOriginal);
-  };
-
-  const handleConfirmActualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!confirmingTx || actualAmount <= 0) return;
-    await confirmRecurringTransaction(confirmingTx.id, actualAmount);
-    setConfirmingTx(null);
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const num = Number(amount);
@@ -196,70 +178,6 @@ export default function RecurringExpensesPage() {
           <Badge variant="purple">
             {t("re.activeCount", { active: activeCount, paused: pausedCount })}
           </Badge>
-        </Card>
-      )}
-
-      {/* Generated Bills for Selected Month */}
-      {monthRecurringTxs.length > 0 && (
-        <Card>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h2 className="font-display text-sm font-bold text-[var(--text)]">
-              {t("re.generatedHeading")} · {monthLabel}
-            </h2>
-          </div>
-          <div className="space-y-2.5">
-            {monthRecurringTxs.map((tx) => {
-              const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
-              return (
-                <div
-                  key={tx.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 px-4 py-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <CategoryIcon
-                      icon={cat?.icon ?? "repeat"}
-                      color={cat?.color ?? "#6D28D9"}
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[var(--text)] truncate">
-                        {tx.description}
-                      </p>
-                      <p className="text-xs text-[var(--muted)] tabular-nums">
-                        {formatCurrency(tx.amountOriginal, tx.currency)} ·{" "}
-                        {formatShortDate(tx.date, language)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      tooltip={t("btip.editActualBill")}
-                      onClick={() => openConfirmActual(tx)}
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      {t("re.editActual")}
-                    </Button>
-                    {tx.recurringConfirmed ? (
-                      <Badge variant="green">
-                        <CheckCircle2 className="h-3 w-3" /> {t("common.confirmed")}
-                      </Badge>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="success"
-                        tooltip={t("btip.confirmBill")}
-                        onClick={() => confirmRecurringTransaction(tx.id)}
-                      >
-                        {t("common.confirm")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </Card>
       )}
 
@@ -435,54 +353,6 @@ export default function RecurringExpensesPage() {
             {editing ? t("common.saveChanges") : t("re.createBtn")}
           </Button>
         </form>
-      </Modal>
-
-      {/* Edit Actual & Confirm Recurring Bill Modal */}
-      <Modal
-        open={Boolean(confirmingTx)}
-        onClose={() => setConfirmingTx(null)}
-        title={t("re.actualPromptTitle")}
-        subtitle={
-          confirmingTx
-            ? `${confirmingTx.description ?? ""} · ${t("re.actualPromptSub")}`
-            : undefined
-        }
-        size="md"
-      >
-        {confirmingTx && (
-          <form onSubmit={handleConfirmActualSubmit} className="space-y-4">
-            <AmountMathInput
-              label={t("common.amount")}
-              tooltip={t("tip.reAmount")}
-              id="re-actual-amt"
-              size="md"
-              autoFocus
-              currency={confirmingTx.currency}
-              value={actualAmount}
-              onChange={(val) => setActualAmount(val)}
-            />
-            <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
-              <Button
-                type="button"
-                variant="secondary"
-                fullWidth
-                tooltip={t("common.cancel")}
-                onClick={() => setConfirmingTx(null)}
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                variant="success"
-                fullWidth
-                tooltip={t("btip.confirmBill")}
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                {t("common.confirm")}
-              </Button>
-            </div>
-          </form>
-        )}
       </Modal>
     </div>
   );

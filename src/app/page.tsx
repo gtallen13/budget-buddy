@@ -15,7 +15,6 @@ import {
   PieChart,
   Plus,
   Snowflake,
-  Sparkles,
   Target,
   TrendingUp,
 } from "lucide-react";
@@ -58,7 +57,6 @@ export default function DashboardPage() {
   const activeMonth = useBudgetStore((s) => s.activeMonth);
   const openQuickAdd = useBudgetStore((s) => s.openQuickAdd);
   const reallocateBetweenCategories = useBudgetStore((s) => s.reallocateBetweenCategories);
-  const confirmRecurringTransaction = useBudgetStore((s) => s.confirmRecurringTransaction);
   const { language, t } = useTranslation();
 
   const [wheelMode, setWheelMode] = useState<"planned" | "actual">("planned");
@@ -162,10 +160,6 @@ export default function DashboardPage() {
   const recentTxs = [...monthTxs]
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
     .slice(0, 5);
-
-  const pendingRecurring = monthTxs.filter(
-    (tItem) => tItem.type === "expense" && Boolean(tItem.recurringExpenseId) && !tItem.recurringConfirmed
-  );
 
   const activeAlerts = workspace.notifications
     .filter((n) => !n.isRead || n.severity === "critical" || n.severity === "warning")
@@ -678,55 +672,6 @@ export default function DashboardPage() {
         </Card>
 
         <div className="lg:col-span-6 space-y-5">
-          {pendingRecurring.length > 0 && (
-            <Card className="border-purple-200 dark:border-purple-500/30 bg-purple-50/50 dark:bg-purple-500/10">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold text-[#6D28D9] dark:text-purple-300 flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {t("dash.recurringCheckIn")}
-                  </p>
-                  <p className="text-xs text-[var(--muted)] mt-0.5">
-                    {t("dash.recurringCheckInDesc")}
-                  </p>
-                </div>
-                <Link
-                  href="/profile/recurring-expenses"
-                  className="text-xs font-semibold text-[#6D28D9] whitespace-nowrap"
-                >
-                  {t("common.manage")}
-                </Link>
-              </div>
-              <div className="mt-3 space-y-2">
-                {pendingRecurring.slice(0, 2).map((tx) => (
-                  <div
-                    key={tx.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[var(--text)] truncate">
-                        {tx.description}
-                      </p>
-                      <p className="text-[11px] text-[var(--muted)] tabular-nums">
-                        {t("dash.expected", {
-                          amount: formatCurrency(tx.amountOriginal, tx.currency),
-                        })}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="success"
-                      tooltip={t("btip.confirmBill")}
-                      onClick={() => confirmRecurringTransaction(tx.id)}
-                    >
-                      {t("common.confirm")}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-
           <Card>
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-display text-base font-bold text-[var(--text)]">

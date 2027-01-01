@@ -189,29 +189,7 @@ export function syncNotifications(params: {
       }
     }
 
-    // 5. Unconfirmed recurring bills (Reminder)
-    const pendingRecurring = monthTxs.filter(
-      (t) => t.type === "expense" && Boolean(t.recurringExpenseId) && !t.recurringConfirmed
-    );
-    if (pendingRecurring.length > 0) {
-      const names = pendingRecurring
-        .slice(0, 2)
-        .map((t) => t.description ?? (isEs ? "Pago recurrente" : "Recurring bill"))
-        .join(", ");
-      upsert(`recurring_pending_${monthKey}`, {
-        title: isEs
-          ? `${pendingRecurring.length} ${pendingRecurring.length === 1 ? "pago fijo" : "pagos fijos"} por revisar`
-          : `${pendingRecurring.length} recurring ${pendingRecurring.length === 1 ? "bill" : "bills"} to review`,
-        message: isEs
-          ? `Confirma el monto real de ${names}${pendingRecurring.length > 2 ? ` y ${pendingRecurring.length - 2} más` : ""}.`
-          : `Confirm actual amounts for ${names}${pendingRecurring.length > 2 ? ` and ${pendingRecurring.length - 2} more` : ""}.`,
-        severity: "reminder",
-        actionType: "recurring",
-        actionPayload: { monthKey },
-      });
-    }
-
-    // 6. Positive reinforcement (Info)
+    // 5. Positive reinforcement (Info)
     const underBudgetCount = totals.categorySummaries.filter(
       (s) => s.allocated > 0 && !s.isOverBudget
     ).length;
