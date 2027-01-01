@@ -356,6 +356,10 @@ const en = {
     "Paid twice a month? Tap the calculator icon to multiply by 2!",
   "tip.fxInput":
     "Used whenever you enter a transaction in the other currency this month.",
+  "tip.debtBalance":
+    "What you still owe today. Used for your Snowball order, monthly interest, and payoff date.",
+  "tip.debtOriginalBalance":
+    "What the debt started at. Optional — only used to calculate your % Paid Off progress bar.",
   "bud.viewing": "Viewing",
   "bud.viewMonth": "View Month",
   "bud.historyTitle": "Allocation Adjustment History",
@@ -1433,6 +1437,10 @@ const es: Record<TranslationKey, string> = {
     "¿Te pagan por quincena? ¡Toca la calculadora para multiplicar por 2!",
   "tip.fxInput":
     "Se usa cada vez que registras un movimiento en la otra moneda durante este mes.",
+  "tip.debtBalance":
+    "Lo que debes hoy. Se usa para el orden Bola de Nieve, el interés mensual y tu fecha de liquidación.",
+  "tip.debtOriginalBalance":
+    "El monto inicial de la deuda. Opcional — solo se usa para calcular tu barra de progreso (% pagado).",
   "bud.viewing": "Viendo",
   "bud.viewMonth": "Ver mes",
   "bud.historyTitle": "Historial de ajustes",

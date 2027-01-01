@@ -197,6 +197,7 @@ export function DebtFormModal({
           <AmountMathInput
             id="debt-current-bal"
             label={t("debt.balance")}
+            tooltip={t("tip.debtBalance")}
             value={currentBalance}
             onChange={handleCurrentBalanceChange}
             currency={currency}
@@ -205,6 +206,7 @@ export function DebtFormModal({
           <AmountMathInput
             id="debt-orig-bal"
             label={t("debt.originalBalance")}
+            tooltip={t("tip.debtOriginalBalance")}
             value={originalBalance}
             onChange={(next) => {
               setOriginalTouched(true);
