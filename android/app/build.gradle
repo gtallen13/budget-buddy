@@ -33,6 +33,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (project.hasProperty('BUDGET_BUDDY_STORE_FILE')) {
+                signingConfig signingConfigs.release
+            }
+        }
         release {
             if (project.hasProperty('BUDGET_BUDDY_STORE_FILE')) {
                 signingConfig signingConfigs.release

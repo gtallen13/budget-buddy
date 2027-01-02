@@ -48,23 +48,32 @@ Once those 6 secrets are added, re-run the **Android Beta APK** workflow. **Emai
 
 ---
 
-## 3. Enable Native Google Sign-In on Android (Optional During Early Beta)
+## 3. Enable Native Google Sign-In on Android
 
-Google blocks browser OAuth popups inside mobile WebViews, so native Google Sign-In uses Android Credential Manager + Firebase:
+Google blocks browser OAuth popups inside mobile WebViews, so native Google Sign-In uses **Android Credential Manager + Firebase**. It requires two things to match: a **stable keystore SHA-1** and a **`google-services.json` downloaded *after* adding that SHA-1**.
 
-1. In **Firebase Console → Project settings → General → Your apps**, click **Add app → Android**.
-2. Package name: **`com.gtallen.budgetbuddy`**.
-3. Add your **SHA-1 fingerprint**:
-   - For debug/beta builds, either grab the SHA-1 from your local debug keystore (`keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`) or from the keystore you create for release builds.
-   - *(Tip: The Android workflow prints the debug keystore SHA-1 in the workflow summary log!)*
-4. Download **`google-services.json`**.
-5. Base64-encode it on your computer:
-   - **Windows PowerShell:** `[Convert]::ToBase64String([IO.File]::ReadAllBytes("google-services.json")) | Set-Clipboard`
-   - **macOS / Linux:** `base64 -i google-services.json | tr -d '\n'`
-6. Save the result as a GitHub Secret named **`ANDROID_GOOGLE_SERVICES_JSON_B64`**.
-7. Re-run the **Android Beta APK** workflow.
+1. **Generate one reusable keystore** on your computer and back it up safely (losing it prevents future Play Store updates):
+   ```bash
+   keytool -genkey -v -keystore budget-buddy-release.jks -alias budget-buddy -keyalg RSA -keysize 2048 -validity 10000
+   ```
+   Print its SHA-1 fingerprint:
+   ```bash
+   keytool -list -v -keystore budget-buddy-release.jks -alias budget-buddy
+   ```
+2. **Add the SHA-1 to Firebase & re-download `google-services.json`:**
+   - Open **Firebase Console → Project settings → General → Your apps → Android (`com.gtallen.budgetbuddy`)**.
+   - Click **Add fingerprint** and paste your **SHA-1** (you can also add your local Android Studio `~/.android/debug.keystore` SHA-1 if you build directly from Android Studio).
+   - **Important:** Download a **fresh `google-services.json`** *after* adding the SHA-1 so it includes your `oauth_client` entries (`client_type: 1` and `client_type: 3` / `default_web_client_id`).
+3. **Add these 5 GitHub Secrets** (**GitHub → Settings → Secrets and variables → Actions**):
+   - `ANDROID_GOOGLE_SERVICES_JSON_B64` (base64-encoded fresh `google-services.json`: PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes("google-services.json")) | Set-Clipboard`, macOS/Linux `base64 -i google-services.json | tr -d '\n'`)
+   - `ANDROID_KEYSTORE_BASE64` (base64-encoded `budget-buddy-release.jks`)
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS` (`budget-buddy`)
+   - `ANDROID_KEY_PASSWORD`
+4. Re-run the **Android Beta APK** workflow — both **debug beta** and **release** builds will now use your reusable keystore so the SHA-1 stays identical across every build. The workflow summary also prints the exact APK SHA-1 and verifies `client_type: 1` / `client_type: 3` in `google-services.json`.
+5. **Emulator tip:** Use a virtual device image with **Google Play / Google APIs** and sign into a Google account in **Emulator Settings** (or Play Store) so Credential Manager has an account to offer.
 
-*(If you don't add `ANDROID_GOOGLE_SERVICES_JSON_B64` yet, the workflow automatically creates a safe fallback config so the APK still builds and launches cleanly without crashing.)*
+*(If you haven't added `ANDROID_GOOGLE_SERVICES_JSON_B64` yet, the workflow automatically creates a safe fallback config so the APK still builds and launches cleanly in Guest / Email mode without crashing.)*
 
 ---
 

@@ -35,9 +35,27 @@ async function getNativeGoogleCredential() {
   try {
     result = await FirebaseAuthentication.signInWithGoogle();
   } catch (err) {
+    console.error("[BudgetBuddy Auth] Native Google Sign-In error:", err);
+    const errCode =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : "";
     const raw =
       err instanceof Error ? err.message : typeof err === "string" ? err : "";
-    if (/default firebaseapp|google-services|not configured|no matching credential/i.test(raw)) {
+    if (
+      errCode === "CREDENTIAL_NOT_AVAILABLE" ||
+      /no credentials available|no matching credential/i.test(raw)
+    ) {
+      throw makeCodedError("auth/native-no-google-account", raw || "No Google account on device");
+    }
+    if (
+      /reauth failed|\[16\]|developer_error|default_web_client_id|resources\$notfoundexception|notfoundexception|\b10:/i.test(
+        raw
+      )
+    ) {
+      throw makeCodedError("auth/native-sha1-or-oauth-mismatch", raw || "SHA-1 or OAuth mismatch");
+    }
+    if (/default firebaseapp|google-services|not configured/i.test(raw)) {
       throw makeCodedError("auth/native-auth-not-configured", raw || "Native Google auth not configured");
     }
     throw err;
@@ -318,6 +336,27 @@ export function mapFirebaseAuthError(error: unknown, lang: Language): string {
       : "";
   const message =
     error instanceof Error ? error.message : typeof error === "string" ? error : "";
+
+  if (
+    code === "auth/native-no-google-account" ||
+    code === "CREDENTIAL_NOT_AVAILABLE" ||
+    /no credentials available|no matching credential/i.test(message)
+  ) {
+    return isEs
+      ? "No se encontró una cuenta de Google en este dispositivo. Inicia sesión en Google desde Ajustes de Android (o Play Store) e intenta de nuevo."
+      : "No Google account found on this device. Sign into a Google account in your Android Settings (or Play Store) and try again.";
+  }
+
+  if (
+    code === "auth/native-sha1-or-oauth-mismatch" ||
+    /reauth failed|\[16\]|developer_error|default_web_client_id|resources\$notfoundexception/i.test(
+      message
+    )
+  ) {
+    return isEs
+      ? "Falta configurar la huella SHA-1 o google-services.json para Google Sign-In. Registra el SHA-1 de esta compilación en Firebase Console y vuelve a descargar google-services.json, o usa correo y contraseña."
+      : "Google Sign-In configuration mismatch (SHA-1 or google-services.json). Register this build's SHA-1 fingerprint in Firebase Console and re-download google-services.json, or sign in with Email & Password.";
+  }
 
   if (
     code === "auth/native-auth-not-configured" ||
