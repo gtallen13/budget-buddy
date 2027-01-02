@@ -1,8 +1,9 @@
 "use client";
 
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, MouseEvent } from "react";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { hapticTap } from "@/lib/mobile/capacitor";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "secondary" | "success" | "danger" | "ghost" | "outline";
@@ -19,6 +20,8 @@ export function Button({
   className,
   children,
   title,
+  onClick,
+  disabled,
   ...props
 }: ButtonProps) {
   const variants: Record<NonNullable<ButtonProps["variant"]>, string> = {
@@ -41,9 +44,18 @@ export function Button({
     lg: "min-h-[50px] px-6 text-base rounded-2xl",
   };
 
+  const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
+    if (!disabled && (variant === "primary" || variant === "success" || variant === "danger")) {
+      void hapticTap("light");
+    }
+    onClick?.(e);
+  };
+
   const buttonEl = (
     <button
       title={title ?? tooltip}
+      disabled={disabled}
+      onClick={handleClick}
       className={cn(
         "inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9]/50 whitespace-normal text-center leading-snug",
         variants[variant],

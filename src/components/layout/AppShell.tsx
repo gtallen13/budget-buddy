@@ -42,6 +42,8 @@ import { BudgetTutorialModal } from "@/components/tutorial/BudgetTutorialModal";
 import { LanguageToggle } from "@/components/ui/LanguageToggle";
 import { Button } from "@/components/ui/Button";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { NativeShellBridge } from "@/components/layout/NativeShellBridge";
+import { hapticSelection, hapticTap } from "@/lib/mobile/capacitor";
 
 const DESKTOP_NAV_ITEMS: {
   href: string;
@@ -109,30 +111,50 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   if (!hydrated) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-14 w-14 rounded-2xl bg-purple-100 dark:bg-purple-500/20 animate-pulse flex items-center justify-center">
-            <PieChart className="h-7 w-7 text-[#6D28D9]" />
+      <>
+        <NativeShellBridge />
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg)]">
+          <div className="flex flex-col items-center gap-3">
+            <div className="h-14 w-14 rounded-2xl bg-purple-100 dark:bg-purple-500/20 animate-pulse flex items-center justify-center">
+              <PieChart className="h-7 w-7 text-[#6D28D9]" />
+            </div>
+            <p className="font-display text-sm font-semibold text-[var(--muted)]">
+              {t("app.loading")}
+            </p>
           </div>
-          <p className="font-display text-sm font-semibold text-[var(--muted)]">
-            {t("app.loading")}
-          </p>
         </div>
-      </div>
+      </>
     );
   }
 
   // Public legal pages required for Google OAuth verification
   if (pathname === "/privacy" || pathname === "/terms") {
-    return <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 py-8">{children}</main>;
+    return (
+      <>
+        <NativeShellBridge />
+        <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 pt-[calc(2rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))]">
+          {children}
+        </main>
+      </>
+    );
   }
 
   if (!isAuthenticated || !workspace) {
-    return <OnboardingFlow />;
+    return (
+      <>
+        <NativeShellBridge />
+        <OnboardingFlow />
+      </>
+    );
   }
 
   if (workspace.user.onboardingCompleted === false) {
-    return <FirstRunSetupWizard />;
+    return (
+      <>
+        <NativeShellBridge />
+        <FirstRunSetupWizard />
+      </>
+    );
   }
 
   const unreadCount = workspace.notifications.filter((n) => !n.isRead).length;
@@ -157,16 +179,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   const prevMonth = () => {
+    void hapticSelection();
     const p = shiftMonth(activeYear, activeMonth, -1);
     setActiveMonth(p.year, p.month);
   };
   const nextMonth = () => {
+    void hapticSelection();
     const n = shiftMonth(activeYear, activeMonth, 1);
     setActiveMonth(n.year, n.month);
   };
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex">
+      <NativeShellBridge />
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-[var(--border)] bg-[var(--card)] z-30">
         <div className="flex items-center gap-3 px-6 py-5 border-b border-[var(--border)]">
@@ -298,7 +323,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Global Top Header */}
-        <header className="sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--card)]/90 backdrop-blur-md">
+        <header className="sticky top-0 z-20 pt-[var(--safe-top)] border-b border-[var(--border)] bg-[var(--card)]/90 backdrop-blur-md">
           <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6">
             {/* Mobile Avatar + Greeting / Desktop Title */}
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -482,7 +507,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-5 pb-28 lg:pb-10 min-w-0">
+        <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-5 pb-[calc(6.5rem+var(--safe-bottom))] lg:pb-10 min-w-0">
           {syncStatus === "error" && workspace.user.authProvider !== "guest" && (
             <div
               role="alert"
@@ -502,14 +527,16 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             </div>
           )}
-          {children}
+          <div key={pathname} className="bb-page-enter">
+            {children}
+          </div>
         </main>
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Primary navigation"
-        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-md pb-[var(--safe-bottom)]"
       >
         <div className="mx-auto grid max-w-md grid-cols-5 items-center h-[68px] px-2">
           {MOBILE_NAV_ITEMS.slice(0, 2).map((item) => {
@@ -519,8 +546,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={() => void hapticSelection()}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 py-1 text-[10px] sm:text-[11px] font-semibold transition-colors",
+                  "flex flex-col items-center justify-center gap-1 py-1 text-[10px] sm:text-[11px] font-semibold transition-colors active:scale-95",
                   active ? "text-[#6D28D9] dark:text-purple-400" : "text-[var(--muted)]"
                 )}
               >
@@ -534,7 +562,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               data-tour="add-button"
-              onClick={() => openQuickAdd("expense")}
+              onClick={() => {
+                void hapticTap("medium");
+                openQuickAdd("expense");
+              }}
               aria-label={t("nav.addTransaction")}
               className="-mt-6 flex h-14 w-14 items-center justify-center rounded-full bg-[#6D28D9] text-white shadow-lg shadow-purple-500/40 ring-4 ring-[var(--card)] hover:bg-[#5B21B6] active:scale-95 transition-all cursor-pointer"
             >
@@ -549,8 +580,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={() => void hapticSelection()}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 py-1 text-[10px] sm:text-[11px] font-semibold transition-colors",
+                  "flex flex-col items-center justify-center gap-1 py-1 text-[10px] sm:text-[11px] font-semibold transition-colors active:scale-95",
                   active ? "text-[#6D28D9] dark:text-purple-400" : "text-[var(--muted)]"
                 )}
               >

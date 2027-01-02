@@ -22,6 +22,10 @@
   --text: #0f172a;
   --muted: #64748b;
   --surface-subtle: #f1f5f9;
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
 }
 
 .dark {
@@ -33,6 +37,10 @@
   --surface-subtle: #1e293b;
 }
 
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
 html,
 body {
   background-color: var(--bg);
@@ -40,6 +48,43 @@ body {
   font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+/* Native app shell polish (Capacitor iOS/Android & installed PWA) */
+.capacitor-native,
+.capacitor-native body {
+  overscroll-behavior-y: none;
+}
+
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}
+
+.capacitor-native button,
+.capacitor-native a,
+.capacitor-native nav,
+.capacitor-native header,
+.capacitor-native [role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.capacitor-native input,
+.capacitor-native textarea,
+.capacitor-native select,
+.capacitor-native [contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 h1,
@@ -51,6 +96,76 @@ h3,
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Native-feel transitions */
+@keyframes bb-sheet-up {
+  from {
+    opacity: 0.92;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bb-modal-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes bb-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bb-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.bb-sheet-up {
+  animation: bb-sheet-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 640px) {
+  .bb-modal-pop {
+    animation: bb-modal-pop 180ms ease-out both;
+  }
+}
+
+.bb-backdrop-in {
+  animation: bb-backdrop-in 180ms ease-out both;
+}
+
+.bb-page-enter {
+  animation: bb-page-enter 170ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bb-sheet-up,
+  .bb-modal-pop,
+  .bb-backdrop-in,
+  .bb-page-enter {
+    animation: none !important;
+  }
 }
 
 /* Custom sleek scrollbar */

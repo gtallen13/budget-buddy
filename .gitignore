@@ -23,3 +23,21 @@ npm-debug.log*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Capacitor / Mobile build artifacts & secrets (keep android/ and ios/ source tracked!)
+.mobile-api-stash/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/google-services.json
+ios/App/App/public/
+ios/App/build/
+ios/App/DerivedData/
+ios/App/App/GoogleService-Info.plist
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.p8

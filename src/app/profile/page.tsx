@@ -24,6 +24,7 @@ import { useTranslation } from "@/lib/i18n/useTranslation";
 import { downloadCSV, downloadExcel, downloadJSON } from "@/lib/engines/exportEngine";
 import { getMonthKey } from "@/lib/engines/currency";
 import { isFirebaseConfigured } from "@/lib/storage/firebaseConfig";
+import { hapticTap, isIOSNative, isNativeApp } from "@/lib/mobile/capacitor";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -37,6 +38,7 @@ export default function ProfilePage() {
   const updateProfile = useBudgetStore((s) => s.updateProfile);
   const toggleTheme = useBudgetStore((s) => s.toggleTheme);
   const upgradeGuestWithGoogle = useBudgetStore((s) => s.upgradeGuestWithGoogle);
+  const upgradeGuestWithApple = useBudgetStore((s) => s.upgradeGuestWithApple);
   const upgradeGuestWithEmail = useBudgetStore((s) => s.upgradeGuestWithEmail);
   const authLoading = useBudgetStore((s) => s.authLoading);
   const logout = useBudgetStore((s) => s.logout);
@@ -60,6 +62,10 @@ export default function ProfilePage() {
   const [upgradePassword, setUpgradePassword] = useState("");
   const [upgradeName, setUpgradeName] = useState(workspace?.user.displayName ?? "");
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
+  const [showAppleAuth, setShowAppleAuth] = useState(false);
+
+  const [exportingKind, setExportingKind] = useState<"csv" | "excel" | "json" | null>(null);
+  const [exportStatus, setExportStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
@@ -69,6 +75,10 @@ export default function ProfilePage() {
   const [syncSignOutOpen, setSyncSignOutOpen] = useState(false);
   const [syncSignOutError, setSyncSignOutError] = useState<string | null>(null);
   const [syncSignOutWorking, setSyncSignOutWorking] = useState(false);
+
+  useEffect(() => {
+    setShowAppleAuth(isIOSNative());
+  }, []);
 
   useEffect(() => {
     if (!workspace) return;
@@ -81,6 +91,29 @@ export default function ProfilePage() {
 
   const isGuest = workspace.user.authProvider === "guest";
   const firebaseReady = isFirebaseConfigured();
+
+  const handleExport = async (kind: "csv" | "excel" | "json") => {
+    if (exportingKind) return;
+    void hapticTap("light");
+    setExportingKind(kind);
+    setExportStatus(null);
+    try {
+      if (kind === "csv") {
+        await downloadCSV(workspace, getMonthKey(activeYear, activeMonth));
+      } else if (kind === "excel") {
+        await downloadExcel(workspace);
+      } else {
+        await downloadJSON(workspace);
+      }
+      if (isNativeApp()) {
+        setExportStatus({ kind: "ok", text: t("prof.exportShared") });
+      }
+    } catch {
+      setExportStatus({ kind: "err", text: t("prof.exportError") });
+    } finally {
+      setExportingKind(null);
+    }
+  };
 
   const handleSignOut = async () => {
     if (isGuest) {
@@ -128,6 +161,13 @@ export default function ProfilePage() {
   const handleUpgradeGoogle = async () => {
     setUpgradeError(null);
     const res = await upgradeGuestWithGoogle();
+    if (res.ok) setUpgradeOpen(false);
+    else setUpgradeError(res.error);
+  };
+
+  const handleUpgradeApple = async () => {
+    setUpgradeError(null);
+    const res = await upgradeGuestWithApple();
     if (res.ok) setUpgradeOpen(false);
     else setUpgradeError(res.error);
   };
@@ -403,29 +443,44 @@ export default function ProfilePage() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <Button
             variant="outline"
+            disabled={exportingKind !== null}
             tooltip={t("btip.exportCsv")}
-            onClick={() => downloadCSV(workspace, getMonthKey(activeYear, activeMonth))}
+            onClick={() => void handleExport("csv")}
           >
             <FileText className="h-4 w-4 text-[#6D28D9]" />
             {t("prof.exportCsv")}
           </Button>
           <Button
             variant="outline"
+            disabled={exportingKind !== null}
             tooltip={t("btip.exportExcel")}
-            onClick={() => downloadExcel(workspace)}
+            onClick={() => void handleExport("excel")}
           >
             <FileSpreadsheet className="h-4 w-4 text-[#10B981]" />
             {t("prof.exportExcel")}
           </Button>
           <Button
             variant="outline"
+            disabled={exportingKind !== null}
             tooltip={t("btip.exportJson")}
-            onClick={() => downloadJSON(workspace)}
+            onClick={() => void handleExport("json")}
           >
             <Download className="h-4 w-4 text-[#3B82F6]" />
             {t("prof.exportJson")}
           </Button>
         </div>
+        {exportStatus && (
+          <p
+            role={exportStatus.kind === "err" ? "alert" : "status"}
+            className={`mt-3 text-xs font-medium ${
+              exportStatus.kind === "err"
+                ? "text-red-600 dark:text-red-300"
+                : "text-[#10B981]"
+            }`}
+          >
+            {exportStatus.text}
+          </p>
+        )}
 
         <div className="mt-5 pt-5 border-t border-[var(--border)] flex flex-wrap gap-3">
           <Button
@@ -503,6 +558,20 @@ export default function ProfilePage() {
             </svg>
             {t("auth.upgradeWithGoogle")}
           </Button>
+          {showAppleAuth && (
+            <Button
+              fullWidth
+              disabled={authLoading || !firebaseReady}
+              tooltip={t("btip.saveMyData")}
+              onClick={handleUpgradeApple}
+              className="bg-slate-950 text-white hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200 shadow-none"
+            >
+              <svg className="h-4 w-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
+              </svg>
+              {t("auth.upgradeWithApple")}
+            </Button>
+          )}
 
           <div className="flex items-center gap-3 text-[11px] text-[var(--muted)]">
             <span className="h-px flex-1 bg-[var(--border)]" />
@@ -592,6 +661,36 @@ export default function ProfilePage() {
                   onClick={handleConfirmDelete}
                 >
                   {authLoading ? t("auth.deleting") : t("auth.deleteGoogleBtn")}
+                </Button>
+              </div>
+            </div>
+          ) : workspace.user.authProvider === "apple" ? (
+            <div className="space-y-3">
+              <p className="rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-3 text-xs text-amber-800 dark:text-amber-300 break-words">
+                {t("auth.deleteAppleHint")}
+              </p>
+              {deleteError && (
+                <p className="rounded-xl bg-red-50 dark:bg-red-500/10 p-3 text-xs font-medium text-red-600 dark:text-red-300 break-words">
+                  {deleteError}
+                </p>
+              )}
+              <div className="flex flex-col-reverse sm:flex-row gap-2.5">
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  tooltip={t("common.cancel")}
+                  onClick={() => setDeleteOpen(false)}
+                >
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  variant="danger"
+                  fullWidth
+                  disabled={authLoading}
+                  tooltip={t("btip.deleteAccount")}
+                  onClick={handleConfirmDelete}
+                >
+                  {authLoading ? t("auth.deleting") : t("auth.deleteAppleBtn")}
                 </Button>
               </div>
             </div>

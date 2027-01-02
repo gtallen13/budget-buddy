@@ -1,4 +1,7 @@
 import * as XLSX from "xlsx";
+import { Directory, Filesystem } from "@capacitor/filesystem";
+import { Share } from "@capacitor/share";
+import { isNativeApp } from "@/lib/mobile/capacitor";
 import type { WorkspaceSnapshot } from "@/types/models";
 import { getMonthKey } from "./currency";
 
@@ -225,6 +228,30 @@ export function buildExcelWorkbook(snapshot: WorkspaceSnapshot): XLSX.WorkBook {
   return wb;
 }
 
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+async function shareNativeFile(base64Data: string, filename: string, title: string): Promise<void> {
+  const written = await Filesystem.writeFile({
+    path: filename,
+    data: base64Data,
+    directory: Directory.Cache,
+  });
+  await Share.share({
+    title,
+    files: [written.uri],
+    dialogTitle: title,
+  });
+}
+
 function triggerDownload(content: BlobPart, filename: string, mimeType: string) {
   if (typeof window === "undefined") return;
   const blob = new Blob([content], { type: mimeType });
@@ -238,18 +265,34 @@ function triggerDownload(content: BlobPart, filename: string, mimeType: string) 
   URL.revokeObjectURL(url);
 }
 
-export function downloadCSV(snapshot: WorkspaceSnapshot, monthKey?: string) {
+export async function downloadCSV(snapshot: WorkspaceSnapshot, monthKey?: string): Promise<void> {
   const csv = buildTransactionsCsv(snapshot, monthKey);
   const suffix = monthKey ? `-${monthKey}` : "-all";
-  triggerDownload(csv, `budget-buddy-transactions${suffix}.csv`, "text/csv;charset=utf-8;");
+  const filename = `budget-buddy-transactions${suffix}.csv`;
+  if (isNativeApp()) {
+    await shareNativeFile(utf8ToBase64(csv), filename, filename);
+    return;
+  }
+  triggerDownload(csv, filename, "text/csv;charset=utf-8;");
 }
 
-export function downloadJSON(snapshot: WorkspaceSnapshot) {
+export async function downloadJSON(snapshot: WorkspaceSnapshot): Promise<void> {
   const json = buildJsonBackup(snapshot);
-  triggerDownload(json, "budget-buddy-backup.json", "application/json;charset=utf-8;");
+  const filename = "budget-buddy-backup.json";
+  if (isNativeApp()) {
+    await shareNativeFile(utf8ToBase64(json), filename, filename);
+    return;
+  }
+  triggerDownload(json, filename, "application/json;charset=utf-8;");
 }
 
-export function downloadExcel(snapshot: WorkspaceSnapshot) {
+export async function downloadExcel(snapshot: WorkspaceSnapshot): Promise<void> {
   const wb = buildExcelWorkbook(snapshot);
-  XLSX.writeFile(wb, "budget-buddy-report.xlsx");
+  const filename = "budget-buddy-report.xlsx";
+  if (isNativeApp()) {
+    const base64 = XLSX.write(wb, { bookType: "xlsx", type: "base64" }) as string;
+    await shareNativeFile(base64, filename, "Budget Buddy Report");
+    return;
+  }
+  XLSX.writeFile(wb, filename);
 }

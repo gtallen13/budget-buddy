@@ -19,9 +19,20 @@ export interface ExchangeRateApiResponse {
   fetchedAt: string;
 }
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
 const CACHE_HEADERS = {
+  ...CORS_HEADERS,
   "Cache-Control": "public, s-maxage=21600, stale-while-revalidate=86400",
 };
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
 
 function parseYearMonth(request: NextRequest): { year?: number; month?: number } {
   const rawYear = request.nextUrl.searchParams.get("year");

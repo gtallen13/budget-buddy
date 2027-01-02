@@ -811,6 +811,15 @@ const en = {
   "auth.deleteConfirmBtn": "Confirm & Delete Account",
   "auth.deleting": "Deleting…",
   "auth.upgradeWithGoogle": "Save My Data with Google",
+  "auth.continueApple": "Continue with Apple",
+  "auth.upgradeWithApple": "Save My Data with Apple",
+  "auth.deleteAppleBtn": "Verify with Apple & Delete",
+  "auth.deleteAppleHint":
+    "Apple will confirm it's really you before permanently erasing your account and data.",
+  "auth.nativeConfigMissing":
+    "Native sign-in is not linked in this beta build yet. Use Email & Password or Guest mode for now.",
+  "prof.exportShared": "Export ready to save or share.",
+  "prof.exportError": "Could not export file on this device.",
   "auth.upgradeOrEmail": "OR SAVE WITH EMAIL & PASSWORD",
   "legal.lastUpdated": "Last updated: December 27, 2026",
   "legal.backHome": "Back to Budget Buddy",
@@ -1884,6 +1893,15 @@ const es: Record<TranslationKey, string> = {
   "auth.deleteConfirmBtn": "Confirmar y eliminar cuenta",
   "auth.deleting": "Eliminando…",
   "auth.upgradeWithGoogle": "Guardar mis datos con Google",
+  "auth.continueApple": "Continuar con Apple",
+  "auth.upgradeWithApple": "Guardar mis datos con Apple",
+  "auth.deleteAppleBtn": "Verificar con Apple y eliminar",
+  "auth.deleteAppleHint":
+    "Apple confirmará tu identidad antes de borrar permanentemente tu cuenta y tus datos.",
+  "auth.nativeConfigMissing":
+    "El inicio de sesión nativo aún no está vinculado en esta versión beta. Usa correo y contraseña o modo invitado por ahora.",
+  "prof.exportShared": "Exportación lista para guardar o compartir.",
+  "prof.exportError": "No se pudo exportar el archivo en este dispositivo.",
   "auth.upgradeOrEmail": "O GUARDAR CON CORREO Y CONTRASEÑA",
   "legal.lastUpdated": "Última actualización: 27 de diciembre de 2026",
   "legal.backHome": "Volver a Budget Buddy",

@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/lib/i18n/useTranslation";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { pushBackHandler } from "@/lib/mobile/nativeBack";
 
 let openModalCount = 0;
 
@@ -36,12 +37,17 @@ export function Modal({
       if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
+    const removeBack = pushBackHandler(() => {
+      onCloseRef.current();
+      return true;
+    });
     openModalCount += 1;
     if (openModalCount === 1) {
       document.body.style.overflow = "hidden";
     }
     return () => {
       window.removeEventListener("keydown", onKey);
+      removeBack();
       openModalCount = Math.max(0, openModalCount - 1);
       if (openModalCount === 0) {
         document.body.style.overflow = "";
@@ -65,15 +71,19 @@ export function Modal({
       aria-modal="true"
     >
       <div
-        className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px] transition-opacity"
+        className="bb-backdrop-in absolute inset-0 bg-slate-950/50 backdrop-blur-[2px] transition-opacity"
         onClick={onClose}
       />
       <div
         className={cn(
-          "relative z-10 w-full max-h-[92vh] overflow-y-auto overflow-x-hidden rounded-t-[28px] sm:rounded-[28px] border border-[var(--border)] bg-[var(--card)] shadow-2xl",
+          "bb-sheet-up sm:bb-modal-pop relative z-10 w-full max-h-[92vh] overflow-y-auto overflow-x-hidden rounded-t-[28px] sm:rounded-[28px] border border-[var(--border)] bg-[var(--card)] shadow-2xl",
           widths[size]
         )}
       >
+        <div
+          className="mx-auto mt-2.5 mb-0.5 h-1.5 w-10 rounded-full bg-[var(--border)] sm:hidden"
+          aria-hidden="true"
+        />
         {(title || subtitle) && (
           <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[var(--border)] bg-[var(--card)]/95 px-4 sm:px-6 py-4 backdrop-blur">
             <div className="min-w-0 flex-1">
@@ -101,7 +111,9 @@ export function Modal({
             </Tooltip>
           </div>
         )}
-        <div className="p-4 sm:p-6 min-w-0 break-words">{children}</div>
+        <div className="p-4 pb-[calc(1rem+var(--safe-bottom))] sm:p-6 min-w-0 break-words">
+          {children}
+        </div>
       </div>
     </div>
   );

@@ -8,11 +8,24 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "tsx scripts/verify-engines.ts"
+    "test": "tsx scripts/verify-engines.ts",
+    "build:mobile": "node scripts/build-mobile.mjs",
+    "cap:sync": "cap sync",
+    "cap:sync:android": "cap sync android",
+    "cap:sync:ios": "cap sync ios",
+    "mobile:assets": "capacitor-assets generate --android --ios --iconBackgroundColor '#ffffff' --iconBackgroundColorDark '#0b1120' --splashBackgroundColor '#f8fafc' --splashBackgroundColorDark '#0b1120'"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "^9.0.0",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/keyboard": "^9.0.0",
+    "@capacitor/share": "^9.0.3",
+    "@capacitor/splash-screen": "^9.0.3",
     "clsx": "^2.1.1",
-    "firebase": "^11.4.0",
+    "firebase": "^13.5.0",
     "lucide-react": "^0.487.0",
     "next": "^15.3.0",
     "react": "^19.0.0",
@@ -23,6 +36,10 @@
     "zustand": "^5.0.3"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
     "@tailwindcss/postcss": "^4.1.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.0.0",

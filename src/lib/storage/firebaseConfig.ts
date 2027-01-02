@@ -1,7 +1,13 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaV3Provider } from "firebase/app-check";
-import { getAuth, type Auth } from "firebase/auth";
+import {
+  browserLocalPersistence,
+  getAuth,
+  initializeAuth,
+  type Auth,
+} from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
+import { isNativeApp } from "@/lib/mobile/capacitor";
 
 function cleanEnv(value: string | undefined): string | undefined {
   if (!value) return undefined;
@@ -40,7 +46,18 @@ export function getFirebaseServices(): {
   if (!isFirebaseConfigured()) return null;
   if (!cachedApp) {
     cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-    cachedAuth = getAuth(cachedApp);
+    if (isNativeApp()) {
+      // Avoid IndexedDB persistence hangs inside iOS WKWebView
+      try {
+        cachedAuth = initializeAuth(cachedApp, {
+          persistence: browserLocalPersistence,
+        });
+      } catch {
+        cachedAuth = getAuth(cachedApp);
+      }
+    } else {
+      cachedAuth = getAuth(cachedApp);
+    }
     cachedDb = getFirestore(cachedApp);
   }
 
@@ -48,6 +65,7 @@ export function getFirebaseServices(): {
   if (
     !appCheckInitialized &&
     typeof window !== "undefined" &&
+    !isNativeApp() &&
     recaptchaSiteKey
   ) {
     try {

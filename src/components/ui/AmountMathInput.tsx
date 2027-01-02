@@ -12,6 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import { HelpTip } from "@/components/ui/HelpTip";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { hapticSelection, hapticTap } from "@/lib/mobile/capacitor";
 
 export interface MathQuickChip {
   label: string;
@@ -180,7 +181,11 @@ export function AmountMathKeypad({
             <button
               key={key}
               type="button"
-              onClick={() => (isBack ? handleBackspace() : appendToken(key))}
+              onClick={() => {
+                void hapticSelection();
+                if (isBack) handleBackspace();
+                else appendToken(key);
+              }}
               aria-label={isBack ? "Backspace" : key}
               className={cn(
                 "flex min-h-[42px] items-center justify-center rounded-xl text-sm font-bold transition-all active:scale-95 cursor-pointer",
@@ -201,7 +206,10 @@ export function AmountMathKeypad({
       <div className="grid grid-cols-3 gap-1.5">
         <button
           type="button"
-          onClick={() => onExpressionChange("")}
+          onClick={() => {
+            void hapticTap("light");
+            onExpressionChange("");
+          }}
           className="min-h-[40px] rounded-xl bg-red-50 text-xs font-bold text-[#EF4444] hover:bg-red-100 dark:bg-red-500/15 dark:hover:bg-red-500/25 cursor-pointer"
         >
           {t("calc.clear")}
@@ -209,7 +217,10 @@ export function AmountMathKeypad({
         <button
           type="button"
           disabled={!evalRes.ok}
-          onClick={onApply}
+          onClick={() => {
+            void hapticTap("light");
+            onApply();
+          }}
           className="col-span-2 min-h-[40px] rounded-xl bg-[#6D28D9] text-xs font-bold text-white hover:bg-[#5B21B6] disabled:opacity-50 cursor-pointer"
         >
           = {t("calc.apply")}

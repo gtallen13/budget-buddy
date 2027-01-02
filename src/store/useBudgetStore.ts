@@ -66,14 +66,18 @@ import {
   shouldCreateFreshWorkspaceOnLoad,
 } from "@/lib/storage/firebaseRepository";
 import { isFirebaseConfigured } from "@/lib/storage/firebaseConfig";
+import { fetchLiveExchangeRate } from "@/lib/engines/exchangeRateClient";
+import { hapticSuccess, syncNativeSystemBars } from "@/lib/mobile/capacitor";
 import {
   firebaseReauthenticateAndDelete,
   firebaseRegisterWithEmail,
   firebaseSendPasswordReset,
   firebaseSignInGuest,
+  firebaseSignInWithApple,
   firebaseSignInWithEmail,
   firebaseSignInWithGoogle,
   firebaseSignOut,
+  firebaseUpgradeWithApple,
   firebaseUpgradeWithEmail,
   firebaseUpgradeWithGoogle,
   getFirebaseCurrentUser,
@@ -156,6 +160,10 @@ interface BudgetStoreState {
     baseCurrency?: Currency;
     tutorialPreference?: TutorialPreference;
   }) => Promise<AuthActionResult>;
+  signInWithApple: (params?: {
+    baseCurrency?: Currency;
+    tutorialPreference?: TutorialPreference;
+  }) => Promise<AuthActionResult>;
   signInWithEmail: (params: {
     email: string;
     password: string;
@@ -171,6 +179,7 @@ interface BudgetStoreState {
   }) => Promise<AuthActionResult>;
   sendPasswordReset: (email: string) => Promise<AuthActionResult>;
   upgradeGuestWithGoogle: () => Promise<AuthActionResult>;
+  upgradeGuestWithApple: () => Promise<AuthActionResult>;
   upgradeGuestWithEmail: (params: {
     email: string;
     password: string;
@@ -634,6 +643,7 @@ function saveStoredLanguage(lang: Language) {
 function applyThemeClass(theme: "light" | "dark") {
   if (typeof document === "undefined") return;
   document.documentElement.classList.toggle("dark", theme === "dark");
+  void syncNativeSystemBars(theme);
 }
 
 function getDefaultMonthForWorkspace(ws: WorkspaceSnapshot): { year: number; month: number } {
@@ -773,7 +783,9 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
                   ? "guest"
                   : fbUser.providerData.some((p) => p.providerId === "google.com")
                     ? "google"
-                    : "email",
+                    : fbUser.providerData.some((p) => p.providerId === "apple.com")
+                      ? "apple"
+                      : "email",
               });
             } else {
               loaded = createFreshGuestWorkspace({
@@ -784,7 +796,9 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
                   ? "guest"
                   : fbUser.providerData.some((p) => p.providerId === "google.com")
                     ? "google"
-                    : "email",
+                    : fbUser.providerData.some((p) => p.providerId === "apple.com")
+                      ? "apple"
+                      : "email",
               });
               loaded = rekeyWorkspaceUserId(loaded, fbUser.uid);
             }
@@ -1040,6 +1054,119 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       }
     },
 
+    signInWithApple: async (params = {}) => {
+      const lang = get().language;
+      const pref = params.tutorialPreference ?? "none";
+      set({ authLoading: true });
+      try {
+        if (!isFirebaseConfigured()) {
+          set({ authLoading: false });
+          return { ok: false, error: translate(lang, "auth.notConfigured") };
+        }
+
+        const fbUser = await firebaseSignInWithApple();
+        const loadRes = await firebaseRepository.loadWithStatus();
+
+        if (loadRes.status === "error") {
+          if (loadRes.cachedFallback && loadRes.cachedFallback.user.id === fbUser.uid) {
+            const { ws: migratedWs } = migrateWorkspace(loadRes.cachedFallback);
+            const { year, month } = getDefaultMonthForWorkspace(migratedWs);
+            const finalized = finalizeWorkspace(migratedWs, year, month, lang);
+            applyThemeClass(finalized.user.theme);
+            saveStoredLanguage(lang);
+            set({
+              authLoading: false,
+              isAuthenticated: true,
+              syncStatus: "error",
+              syncError: translate(lang, "auth.cloudLoadFailed"),
+              workspace: finalized,
+              activeYear: year,
+              activeMonth: month,
+              tutorialOpen: pref === "auto",
+              showTutorialPointer: pref === "hint",
+              pendingTutorialPref: "none",
+            });
+            return { ok: true };
+          }
+          try {
+            await firebaseSignOut();
+          } catch {
+            // ignore sign-out error on failed load
+          }
+          set({ authLoading: false, syncStatus: "error", syncError: translate(lang, "auth.cloudLoadFailed") });
+          return { ok: false, error: translate(lang, "auth.cloudLoadFailed") };
+        }
+
+        let ws: WorkspaceSnapshot;
+        const isBrandNew = shouldCreateFreshWorkspaceOnLoad(loadRes.status);
+        let hasPartialFailure = false;
+
+        if (loadRes.status === "not_found") {
+          ws = createFreshGuestWorkspace({
+            displayName: resolveFirebaseDisplayName(fbUser),
+            email: fbUser.email ?? "",
+            baseCurrency: params.baseCurrency ?? "HNL",
+            authProvider: "apple",
+            onboardingCompleted: false,
+          });
+          ws = rekeyWorkspaceUserId(ws, fbUser.uid, {
+            email: fbUser.email ?? "",
+            displayName: resolveFirebaseDisplayName(fbUser),
+            authProvider: "apple",
+          });
+        } else {
+          hasPartialFailure = loadRes.partialFailures.length > 0;
+          ws = loadRes.snapshot;
+          ws = {
+            ...ws,
+            user: {
+              ...ws.user,
+              id: fbUser.uid,
+              email: fbUser.email || ws.user.email,
+              displayName: resolveFirebaseDisplayName(fbUser, ws.user.displayName),
+              authProvider: "apple",
+            },
+          };
+        }
+
+        const { ws: migratedWs } = migrateWorkspace(ws);
+        const { year, month } = getDefaultMonthForWorkspace(migratedWs);
+        const finalized = finalizeWorkspace(migratedWs, year, month, lang);
+        applyThemeClass(finalized.user.theme);
+        saveStoredLanguage(lang);
+
+        let syncStatus: SyncStatus = "synced";
+        let syncError: string | null = null;
+        if (hasPartialFailure) {
+          syncStatus = "error";
+          syncError = translate(lang, "auth.cloudLoadFailed");
+        } else {
+          const saveRes = await firebaseRepository.saveWithResult(finalized);
+          if (!saveRes.ok) {
+            syncStatus = "error";
+            syncError = saveRes.error ?? "sync_error";
+          }
+        }
+
+        set({
+          authLoading: false,
+          isAuthenticated: true,
+          syncStatus,
+          syncError,
+          workspace: finalized,
+          activeYear: year,
+          activeMonth: month,
+          tutorialOpen: isBrandNew ? false : pref === "auto",
+          showTutorialPointer: isBrandNew ? false : pref === "hint",
+          pendingTutorialPref: isBrandNew ? pref : "none",
+        });
+        return { ok: true };
+      } catch (err) {
+        set({ authLoading: false });
+        return { ok: false, error: mapFirebaseAuthError(err, lang) };
+      }
+    },
+
     signInWithEmail: async ({ email, password, baseCurrency, tutorialPreference }) => {
       const lang = get().language;
       const pref = tutorialPreference ?? "none";
@@ -1233,6 +1360,31 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
           email: cleanEmail,
           displayName: resolveFirebaseDisplayName(fbUser, ws.user.displayName),
           authProvider: "google",
+        });
+        await persist(rekeyed, lang);
+        set({ authLoading: false });
+        return { ok: true };
+      } catch (err) {
+        set({ authLoading: false });
+        return { ok: false, error: mapFirebaseAuthError(err, lang) };
+      }
+    },
+
+    upgradeGuestWithApple: async () => {
+      const lang = get().language;
+      const ws = get().workspace;
+      if (!ws) return { ok: false, error: "No active session." };
+      set({ authLoading: true });
+      try {
+        if (!isFirebaseConfigured()) {
+          set({ authLoading: false });
+          return { ok: false, error: translate(lang, "auth.notConfigured") };
+        }
+        const fbUser = await firebaseUpgradeWithApple();
+        const rekeyed = rekeyWorkspaceUserId(ws, fbUser.uid, {
+          email: fbUser.email || ws.user.email,
+          displayName: resolveFirebaseDisplayName(fbUser, ws.user.displayName),
+          authProvider: "apple",
         });
         await persist(rekeyed, lang);
         set({ authLoading: false });
@@ -1545,17 +1697,8 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
       }
 
       try {
-        const res = await fetch(`/api/exchange-rate?year=${year}&month=${month}`);
-        if (!res.ok) return { ok: false };
-        const data = (await res.json()) as {
-          usdToHnl?: number;
-          buyRate?: number;
-          sellRate?: number;
-          rateDate?: string | null;
-          matchedRequestedMonth?: boolean;
-          source?: "bch" | "auto" | "fallback";
-          sourceName?: string;
-        };
+        const data = await fetchLiveExchangeRate(year, month);
+        if (!data) return { ok: false };
         if (data.source === "bch" || data.source === "auto") {
           const rawChosen = rateType === "buy" ? data.buyRate : data.sellRate;
           const chosen = Number(rawChosen ?? data.usdToHnl);
@@ -1758,6 +1901,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         return { ...b, allocations: updated };
       });
       await persist({ ...ws, budgets });
+      void hapticSuccess();
     },
 
     reallocateBetweenCategories: async ({
@@ -1938,6 +2082,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get) => {
         savingsGoals,
         savingsGoalEntries,
       });
+      void hapticSuccess();
     },
 
     updateTransaction: async (txId, patch) => {

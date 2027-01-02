@@ -5,20 +5,79 @@ import {
   GoogleAuthProvider,
   linkWithCredential,
   linkWithPopup,
+  OAuthProvider,
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
   sendPasswordResetEmail,
   signInAnonymously,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   updateProfile,
   type User,
 } from "firebase/auth";
+import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
 import type { Language } from "@/types/models";
+import { isNativeApp } from "@/lib/mobile/capacitor";
 import { getFirebaseServices } from "./firebaseConfig";
 import { firebaseRepository } from "./firebaseRepository";
+
+function makeCodedError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+async function getNativeGoogleCredential() {
+  let result;
+  try {
+    result = await FirebaseAuthentication.signInWithGoogle();
+  } catch (err) {
+    const raw =
+      err instanceof Error ? err.message : typeof err === "string" ? err : "";
+    if (/default firebaseapp|google-services|not configured|no matching credential/i.test(raw)) {
+      throw makeCodedError("auth/native-auth-not-configured", raw || "Native Google auth not configured");
+    }
+    throw err;
+  }
+  const idToken = result.credential?.idToken;
+  if (!idToken) {
+    throw makeCodedError(
+      "auth/native-google-missing-token",
+      "Native Google Sign-In did not return an ID token."
+    );
+  }
+  return GoogleAuthProvider.credential(idToken);
+}
+
+async function getNativeAppleCredential() {
+  let result;
+  try {
+    result = await FirebaseAuthentication.signInWithApple();
+  } catch (err) {
+    const raw =
+      err instanceof Error ? err.message : typeof err === "string" ? err : "";
+    if (/default firebaseapp|googleservice-info|not configured|apple/i.test(raw) && !/cancel/i.test(raw)) {
+      throw makeCodedError("auth/native-auth-not-configured", raw || "Native Apple auth not configured");
+    }
+    throw err;
+  }
+  const idToken = result.credential?.idToken;
+  const rawNonce = result.credential?.nonce;
+  if (!idToken) {
+    throw makeCodedError(
+      "auth/native-apple-missing-token",
+      "Native Apple Sign-In did not return an ID token."
+    );
+  }
+  const provider = new OAuthProvider("apple.com");
+  return provider.credential({
+    idToken,
+    rawNonce,
+  });
+}
 
 export function waitForAuthUser(timeoutMs = 4000): Promise<User | null> {
   const services = getFirebaseServices();
@@ -47,8 +106,28 @@ export function waitForAuthUser(timeoutMs = 4000): Promise<User | null> {
 export async function firebaseSignInWithGoogle(): Promise<User> {
   const services = getFirebaseServices();
   if (!services) throw new Error("Firebase is not configured.");
+  if (isNativeApp()) {
+    const credential = await getNativeGoogleCredential();
+    const cred = await signInWithCredential(services.auth, credential);
+    return cred.user;
+  }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
+  const cred = await signInWithPopup(services.auth, provider);
+  return cred.user;
+}
+
+export async function firebaseSignInWithApple(): Promise<User> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  if (isNativeApp()) {
+    const credential = await getNativeAppleCredential();
+    const cred = await signInWithCredential(services.auth, credential);
+    return cred.user;
+  }
+  const provider = new OAuthProvider("apple.com");
+  provider.addScope("email");
+  provider.addScope("name");
   const cred = await signInWithPopup(services.auth, provider);
   return cred.user;
 }
@@ -93,8 +172,41 @@ export async function firebaseSignInGuest(): Promise<User> {
 export async function firebaseUpgradeWithGoogle(): Promise<User> {
   const services = getFirebaseServices();
   if (!services) throw new Error("Firebase is not configured.");
+  if (isNativeApp()) {
+    const credential = await getNativeGoogleCredential();
+    if (services.auth.currentUser && services.auth.currentUser.isAnonymous) {
+      const cred = await linkWithCredential(services.auth.currentUser, credential);
+      return cred.user;
+    }
+    const cred = await signInWithCredential(services.auth, credential);
+    return cred.user;
+  }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
+
+  if (services.auth.currentUser && services.auth.currentUser.isAnonymous) {
+    const cred = await linkWithPopup(services.auth.currentUser, provider);
+    return cred.user;
+  }
+  const cred = await signInWithPopup(services.auth, provider);
+  return cred.user;
+}
+
+export async function firebaseUpgradeWithApple(): Promise<User> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error("Firebase is not configured.");
+  if (isNativeApp()) {
+    const credential = await getNativeAppleCredential();
+    if (services.auth.currentUser && services.auth.currentUser.isAnonymous) {
+      const cred = await linkWithCredential(services.auth.currentUser, credential);
+      return cred.user;
+    }
+    const cred = await signInWithCredential(services.auth, credential);
+    return cred.user;
+  }
+  const provider = new OAuthProvider("apple.com");
+  provider.addScope("email");
+  provider.addScope("name");
 
   if (services.auth.currentUser && services.auth.currentUser.isAnonymous) {
     const cred = await linkWithPopup(services.auth.currentUser, provider);
@@ -125,6 +237,13 @@ export async function firebaseUpgradeWithEmail(
 
 export async function firebaseSignOut(): Promise<void> {
   const services = getFirebaseServices();
+  if (isNativeApp()) {
+    try {
+      await FirebaseAuthentication.signOut();
+    } catch {
+      // Best-effort native sign-out
+    }
+  }
   if (!services) return;
   await signOut(services.auth);
 }
@@ -132,7 +251,8 @@ export async function firebaseSignOut(): Promise<void> {
 /**
  * Deletes the authenticated Firebase user and all their Cloud Firestore data
  * using native Firebase re-authentication:
- * - Google users re-confirm via Google popup
+ * - Google users re-confirm via Google sheet (native) or popup (web)
+ * - Apple users re-confirm via Apple sheet (native) or popup (web)
  * - Email/Password users re-confirm via their password
  * - Anonymous guests delete directly without re-authentication
  */
@@ -147,8 +267,21 @@ export async function firebaseReauthenticateAndDelete(params: {
   if (!user.isAnonymous) {
     const providerIds = user.providerData.map((p) => p.providerId);
     if (providerIds.includes("google.com")) {
-      const provider = new GoogleAuthProvider();
-      await reauthenticateWithPopup(user, provider);
+      if (isNativeApp()) {
+        const credential = await getNativeGoogleCredential();
+        await reauthenticateWithCredential(user, credential);
+      } else {
+        const provider = new GoogleAuthProvider();
+        await reauthenticateWithPopup(user, provider);
+      }
+    } else if (providerIds.includes("apple.com")) {
+      if (isNativeApp()) {
+        const credential = await getNativeAppleCredential();
+        await reauthenticateWithCredential(user, credential);
+      } else {
+        const provider = new OAuthProvider("apple.com");
+        await reauthenticateWithPopup(user, provider);
+      }
     } else if (providerIds.includes("password")) {
       if (!user.email || !params.password) {
         const err = new Error("Password required") as Error & { code?: string };
@@ -164,6 +297,13 @@ export async function firebaseReauthenticateAndDelete(params: {
   await firebaseRepository.deleteAllUserData(user.uid);
   // Then permanently delete the Firebase Auth account
   await deleteUser(user);
+  if (isNativeApp()) {
+    try {
+      await FirebaseAuthentication.signOut();
+    } catch {
+      // Best-effort cleanup
+    }
+  }
 }
 
 export function getFirebaseCurrentUser(): User | null {
@@ -176,6 +316,27 @@ export function mapFirebaseAuthError(error: unknown, lang: Language): string {
     typeof error === "object" && error !== null && "code" in error
       ? String((error as { code?: unknown }).code)
       : "";
+  const message =
+    error instanceof Error ? error.message : typeof error === "string" ? error : "";
+
+  if (
+    code === "auth/native-auth-not-configured" ||
+    code === "auth/native-google-missing-token" ||
+    code === "auth/native-apple-missing-token"
+  ) {
+    return isEs
+      ? "El inicio de sesión nativo aún no está vinculado en esta versión beta. Usa correo y contraseña o modo invitado por ahora."
+      : "Native sign-in is not linked in this beta build yet. Use Email & Password or Guest mode for now.";
+  }
+
+  if (
+    code === "auth/cancelled-popup-request" ||
+    /canceled|cancelled|12501|ASAuthorizationErrorCanceled/i.test(message)
+  ) {
+    return isEs
+      ? "Se cerró la ventana antes de completar la verificación."
+      : "The sign-in window was closed before finishing.";
+  }
 
   switch (code) {
     case "auth/invalid-credential":

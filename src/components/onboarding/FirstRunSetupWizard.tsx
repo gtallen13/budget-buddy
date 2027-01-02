@@ -322,7 +322,7 @@ export function FirstRunSetupWizard() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 py-6 sm:py-10">
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 pt-[calc(1.5rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] sm:py-10">
       <div className="mx-auto w-full max-w-lg space-y-4">
         {/* Header Bar */}
         <div className="flex items-center justify-between gap-2">

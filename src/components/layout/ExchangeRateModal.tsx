@@ -9,6 +9,7 @@ import {
   getExchangeRateForMonth,
   getMonthKey,
 } from "@/lib/engines/currency";
+import { fetchLiveExchangeRate } from "@/lib/engines/exchangeRateClient";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -40,11 +41,8 @@ export function ExchangeRateModal() {
   const fetchLive = useCallback(async (year: number, month: number) => {
     setLoadingLive(true);
     try {
-      const res = await fetch(`/api/exchange-rate?year=${year}&month=${month}`);
-      if (res.ok) {
-        const data = (await res.json()) as LiveRateInfo;
-        setLiveInfo(data);
-      }
+      const data = await fetchLiveExchangeRate(year, month);
+      setLiveInfo(data);
     } catch {
       setLiveInfo(null);
     } finally {
